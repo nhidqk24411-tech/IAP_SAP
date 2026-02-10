@@ -1869,13 +1869,12 @@ class HomeWindow(QMainWindow):
         # Cập nhật tên user (hiển thị tên thay vì mã)
         self.update_user_name(self.display_name)
 
-        # SETUP STYLE CHO TAB HIỆN TẠI
-        self.setup_tab_styles()
 
         # Kết nối nút HOME (pushButton_5) - TAB HIỆN TẠI
         if hasattr(self.ui, 'pushButton_5'):
             self.ui.pushButton_5.clicked.connect(self.on_home_clicked)
-            self.ui.pushButton_5.setEnabled(False)  # Home là tab hiện tại
+            self.ui.pushButton_5.setEnabled(False)
+            self.ui.pushButton_5.setStyleSheet("background-color: #3b82f6; color: white; font-weight: bold;")
             print("✅ Connected pushButton_5 (HOME)")
 
         # Kết nối nút CHATBOT (pushButton_7)
@@ -1936,55 +1935,6 @@ class HomeWindow(QMainWindow):
             print(f"⚠️ Error getting display name: {e}")
 
         return employee_id  # Trả về mã nếu không tìm thấy tên
-
-    def setup_tab_styles(self):
-        """Setup màu sắc cho các tab - tab hiện tại màu xanh dương nhạt"""
-        if hasattr(self.ui, 'pushButton_5'):  # HOME - tab hiện tại
-            self.ui.pushButton_5.setStyleSheet("""
-                QPushButton {
-                    background-color: #87CEEB;
-                    color: white;
-                    border: none;
-                    border-radius: 8px;
-                    padding: 10px;
-                    font-weight: bold;
-                }
-                QPushButton:disabled {
-                    background-color: #87CEEB;
-                    color: white;
-                }
-            """)
-
-        if hasattr(self.ui, 'pushButton_7'):  # CHATBOT
-            self.ui.pushButton_7.setStyleSheet("""
-                QPushButton {
-                    background-color: #4A4D52;
-                    color: white;
-                    border: none;
-                    border-radius: 8px;
-                    padding: 10px;
-                    font-weight: bold;
-                }
-                QPushButton:hover {
-                    background-color: #5A5D62;
-                }
-            """)
-
-        if hasattr(self.ui, 'pushButton_10'):  # DASHBOARD
-            self.ui.pushButton_10.setStyleSheet("""
-                QPushButton {
-                    background-color: #4A4D52;
-                    color: white;
-                    border: none;
-                    border-radius: 8px;
-                    padding: 10px;
-                    font-weight: bold;
-                }
-                QPushButton:hover {
-                    background-color: #5A5D62;
-                }
-            """)
-
     def on_home_clicked(self):
         """Khi click vào HOME tab"""
         print("🏠 Home tab clicked - Already on home")
@@ -2001,94 +1951,34 @@ class HomeWindow(QMainWindow):
         for tab_name, tab_button in tabs.items():
             if tab_button:
                 if tab_name == active_tab:
-                    # Tab active - xanh dương nhạt và disabled
-                    tab_button.setStyleSheet("""
-                        QPushButton {
-                            background-color: #87CEEB;
-                            color: white;
-                            border: none;
-                            border-radius: 8px;
-                            padding: 10px;
-                            font-weight: bold;
-                        }
-                        QPushButton:disabled {
-                            background-color: #87CEEB;
-                            color: white;
-                        }
-                    """)
                     tab_button.setEnabled(False)
+                    tab_button.setStyleSheet("background-color: #3b82f6; color: white; font-weight: bold;")
                 else:
-                    # Tab không active - màu xám và enabled
-                    tab_button.setStyleSheet("""
-                        QPushButton {
-                            background-color: #4A4D52;
-                            color: white;
-                            border: none;
-                            border-radius: 8px;
-                            padding: 10px;
-                            font-weight: bold;
-                        }
-                        QPushButton:hover {
-                            background-color: #5A5D62;
-                        }
-                    """)
                     tab_button.setEnabled(True)
+                    tab_button.setStyleSheet("")
+
 
     def open_chatbot(self):
-        """Mở chatbot"""
-        print(f"\n{'=' * 50}")
-        print(f"🚀 OPENING CHATBOT for {self.display_name}")
-        print(f"{'=' * 50}")
-
-        if EmployeeChatbotGUI is None:
-            QMessageBox.critical(self, "Lỗi hệ thống",
-                                 "Không thể tải chatbot system.\n\n")
-            return
-
-        # Đảm bảo lưu dữ liệu trước
-        if hasattr(self, 'global_logger'):
-            try:
-                self.global_logger.save_to_excel()
-                print("💾 Work log saved successfully")
-            except Exception as e:
-                print(f"⚠️ Could not save work log: {e}")
-
-        # Đóng chatbot cũ nếu có
-        if self.chatbot_window:
-            try:
-                self.chatbot_window.close()
-                self.chatbot_window = None
-                print("🛑 Closed previous chatbot window")
-            except:
-                pass
-
         try:
-            # Tạo và hiển thị chatbot
+
+            if self.chatbot_window:
+                self.chatbot_window.close()
+
             self.chatbot_window = EmployeeChatbotGUI(self.user_name, self)
-            self.chatbot_window.showFullScreen()
+
+
             self.active_window = 'chatbot'
-
-            # Cập nhật tab state
             self.update_tab_state('chatbot')
-
-            # Home window minimize
             self.showMinimized()
-            print("🏠 Home window minimized")
+            self.chatbot_window.showFullScreen()
 
-            print(f"✅ Chatbot opened successfully for {self.display_name}")
 
         except Exception as e:
-            print(f"❌ CRITICAL ERROR opening chatbot: {e}")
-            traceback.print_exc()
-            QMessageBox.critical(self, "Lỗi hệ thống",
-                                 f"Lỗi nghiêm trọng khi mở chatbot:\n\n{str(e)[:100]}...\n\n"
-                                 "Vui lòng kiểm tra file employee_chatbot.py")
+            QMessageBox.critical(self, "Lỗi", f"Không thể mở Chatbot: {e}")
 
     def open_dashboard(self):
         """Mở dashboard - Đảm bảo hiển thị và có lối thoát"""
         try:
-            # 1. Hiện Taskbar tạm thời để tránh bị kẹt nếu crash
-            TaskbarController.set_visibility(True)
 
             if self.dashboard_window:
                 self.dashboard_window.close()
@@ -2098,25 +1988,25 @@ class HomeWindow(QMainWindow):
             # 2. Hiển thị Dashboard
             self.dashboard_window.showFullScreen()
 
-            # 3. Chỉ ẩn taskbar sau khi Dashboard đã hiện thành công
-            QTimer.singleShot(1000, lambda: TaskbarController.set_visibility(False))
+
 
             self.active_window = 'dashboard'
             self.update_tab_state('dashboard')
             self.showMinimized()
 
         except Exception as e:
-            TaskbarController.set_visibility(True)
             QMessageBox.critical(self, "Lỗi", f"Không thể mở Dashboard: {e}")
 
     def on_dashboard_closed(self):
-        """Hàm này được gọi khi bấm nút 'Home' trong Dashboard"""
+        print("\n🛑 Dashboard window closed")
+
         self.dashboard_window = None
         self.active_window = 'home'
         self.update_tab_state('home')
-        self.showNormal()  # Hiện lại Home
+        self.showNormal()
         self.raise_()
         self.activateWindow()
+
 
     def update_user_name(self, user_name):
         """Cập nhật tên user trên UI"""
@@ -2394,21 +2284,7 @@ class HomeWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-        if hasattr(self.ui, 'khichle'):
-            self.ui.khichle.setText("Sẵn sàng")
 
-    def on_dashboard_closed(self):
-        """Khi dashboard đóng"""
-        print("\n🛑 Dashboard window closed")
-        self.dashboard_window = None
-        self.active_window = 'home'
-        self.update_tab_state('home')
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
-
-        if hasattr(self.ui, 'khichle'):
-            self.ui.khichle.setText("Sẵn sàng")
 
     def closeEvent(self, event):
         """Xử lý khi đóng HomeWindow - Dọn dẹp tất cả"""

@@ -307,7 +307,15 @@ class EmployeeChatbotGUI(QMainWindow):
     def go_back_to_home(self):
         """Quay lại màn hình Home"""
         if self.parent_window:
-            self.parent_window.show()
+            try:
+                self.parent_window.showNormal()
+                self.parent_window.raise_()
+                self.parent_window.activateWindow()
+                # Notify parent that dashboard is closed
+                if hasattr(self.parent_window, 'on_dashboard_closed'):
+                    self.parent_window.on_dashboard_closed()
+            except Exception as e:
+                print(f"Error restoring home window: {e}")
         self.close()
 
     def add_bot_message(self, message):
