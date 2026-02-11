@@ -205,8 +205,11 @@ class EmployeeChatbotGUI(QMainWindow):
                 self.parent_window.showNormal()
                 self.parent_window.raise_()
                 self.parent_window.activateWindow()
+                # Notify parent that  is closed
+                if hasattr(self.parent_window, 'on_chatbot_closed'):
+                    self.parent_window.on_chatbot_closed()
             except Exception as e:
-                print(f"Error: {e}")
+                print(f"Error restoring home window: {e}")
         self.close()
 
     # ---------- LOAD DỮ LIỆU & HIỂN THỊ 8 CHỈ SỐ ----------
