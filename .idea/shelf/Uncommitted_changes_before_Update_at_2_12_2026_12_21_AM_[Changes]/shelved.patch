@@ -1,0 +1,49 @@
+Index: Chatbot/.env
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+># Google Gemini API Key\r\nGEMINI_API_KEY=AIzaSyCwgxHuyXcW6A7Wi_-Jivy0ofDwE5KOUWg\r\n\r\n# App Configuration\r\nAPP_NAME=\"PowerSight Employee Assistant\"\r\nAPP_VERSION=3.0.0\r\n\r\n# Gemini Configuration\r\nGEMINI_MODEL=gemini-1.5-flash\r\nMAX_TOKENS=4000\r\nTEMPERATURE=0.4\r\n\r\n# Employee Configuration\r\nDEFAULT_EMPLOYEE_NAME=Giang\r\n\r\n# Debug Mode\r\nDEBUG_MODE=true
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/Chatbot/.env b/Chatbot/.env
+--- a/Chatbot/.env	(revision d7ec87ba889d1a754095c2bed5a4ad8496ba0b84)
++++ b/Chatbot/.env	(date 1770828356467)
+@@ -1,5 +1,5 @@
+ # Google Gemini API Key
+-GEMINI_API_KEY=AIzaSyCwgxHuyXcW6A7Wi_-Jivy0ofDwE5KOUWg
++GEMINI_API_KEY=AIzaSyDz33HwJ4phaw8L0vx9WTS85VJDpBSrZS8
+ 
+ # App Configuration
+ APP_NAME="PowerSight Employee Assistant"
+@@ -11,7 +11,7 @@
+ TEMPERATURE=0.4
+ 
+ # Employee Configuration
+-DEFAULT_EMPLOYEE_NAME=Giang
++DEFAULT_EMPLOYEE_NAME=EM001
+ 
+ # Debug Mode
+ DEBUG_MODE=true
+\ No newline at end of file
+Index: SAP/env
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/SAP/env b/SAP/env
+new file mode 100644
+--- /dev/null	(date 1770711433254)
++++ b/SAP/env	(date 1770711433254)
+@@ -0,0 +1,11 @@
++# SAP Credentials (cố định, bạn tự cung cấp)
++SAP_USER=NHIDQ-24411
++SAP_PASSWORD=IPASAP2025
++
++# SAP Settings (có thể chỉnh sửa)
++SAP_CLIENT=312
++SAP_LANGUAGE=EN
++SAP_QUERY=learn-717
++
++# SAP Logon Path (đường dẫn mặc định)
++SAP_LOGON_PATH="C:\Program Files (x86)\SAP\FrontEnd\SapGui\saplogon.exe"
+\ No newline at end of file
