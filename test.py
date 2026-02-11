@@ -1,6 +1,27 @@
 """
-generate_complete_data.py
-Tạo dữ liệu HOÀN CHỈNH cho hệ thống PowerSight - 4 nhân viên, 12 tháng
+generate_complete_data_v5_modified.py
+Tạo dữ liệu HOÀN CHỈNH cho 4 nhân viên, 3 năm (2024-2026)
+
+This module is an updated version of the dataset generator for the Power Sight
+System.  It adheres strictly to the empty‑field rules described by the user:
+
+* **Delivery empty** → all columns from **E** through **Q** are blank.  Only
+  columns **A–D** (Sales Doc., Created On, Time and Created By) contain
+  values.  Delivery itself is blank.
+* **Delivery present, Bill. Doc. empty** → columns **A–J** contain data and
+  columns **K–Q** are blank.
+* **Delivery present, Bill. Doc. present** → all columns **A–Q** contain
+  data.
+
+Additionally, the legacy columns **Deliv.Date** and **Billing Date** have
+been removed entirely.  This simplifies the layout and ensures that no date
+fields beyond those requested (Created On and CustRefDat) appear in the
+output.  The `Bill. Doc.` values remain numeric strings (no alphabetic
+characters), and KPI values vary according to the configured employee level.
+
+To run the generator interactively execute the script as the main module.  It
+will prompt before creating the files and provide a summary upon
+completion.
 """
 
 import os
@@ -13,218 +34,304 @@ import warnings
 warnings.filterwarnings('ignore')
 
 # ============================================
-# CẤU HÌNH CHÍNH - ĐÃ BỔ SUNG EM004
+# CẤU HÌNH CHÍNH
 # ============================================
 BASE_DIR = r"C:\Users\legal\PycharmProjects\PythonProject\Saved_file"
 
-# 4 nhân viên với cấp độ khác nhau
-EMPLOYEES_CONFIG = {
-    "EM001": {"level": "HIGH", "color": "🟢"},
-    "EM002": {"level": "LOW", "color": "🔴"},
-    "EM003": {"level": "MEDIUM", "color": "🟡"},
-    "EM004": {"level": "MEDIUM", "color": "🟡"}
+EMPLOYEES = ["EM001", "EM002", "EM003", "EM004"]
+
+EMPLOYEE_LEVEL = {
+    "EM001": "HIGH",
+    "EM002": "LOW",
+    "EM003": "MEDIUM",
+    "EM004": "MEDIUM",
 }
 
-YEARS = [2026]
-MONTHS = range(1, 13)  # 12 tháng
-
-# ============================================
-# DỮ LIỆU MẪU TỪ FILE GỐC
-# ============================================
-STATUS_LIST = ["Processing", "Pending", "Completed", "Review"]
-PRODUCT_TYPES = ["Furniture", "Software", "Electronics", "Office Supplies"]
-PAYMENT_METHODS = ["Credit Card", "Cash", "Installment", "Bank Transfer"]
-REGIONS = ["Central", "North", "South", "International"]
-
-# Module cho work logs
-MODULES = ["Face", "Mouse", "Browser"]
-EVENT_TYPES = {
-    "Face": ["FACE_VERIFICATION", "LIVENESS_CHECK", "SPOOFING_DETECTED", "FACE_MATCH", "FACE_MISMATCH"],
-    "Mouse": ["MOUSE_SESSION", "ANOMALY_DETECTED", "RAPID_PAUSE_DETECTED", "BEHAVIOR_ANOMALY"],
-    "Browser": ["BROWSER_OPEN", "SESSION_START", "RAPID_PAUSE", "TAB_SWITCH", "INACTIVITY_ALERT"]
+EMPLOYEE_COLOR = {
+    "EM001": "🟢",
+    "EM002": "🔴",
+    "EM003": "🟡",
+    "EM004": "🟡",
 }
+
+CREATED_BY_MAP = {
+    "EM001": "LEARN-717",
+    "EM002": "LEARN-727",
+    "EM003": "LEARN-757",
+    "EM004": "LEARN-724",
+}
+
+YEARS = [2024, 2025, 2026]
+MONTHS = range(1, 13)
+
+
+# ============================================
+# CẤU HÌNH DỮ LIỆU THEO CẤP ĐỘ
+# ============================================
+def get_employee_config(employee: str) -> dict:
+    """
+    Return a configuration dict based on the employee's performance level.
+
+    The ranges control the number of transactions, KPI values and other
+    synthetic measurements.  See the original specification for details.
+    """
+    level = EMPLOYEE_LEVEL[employee]
+    if level == "HIGH":
+        return {
+            "transactions_per_month": (90, 130),
+            "net_value_range": (15000, 60000),
+            "kpi_range": (90, 120),
+            "fraud_events_range": (8, 16),
+            "mouse_sessions_per_month": (70, 100),
+            "mouse_anomaly_score": (0.05, 0.20),
+            "work_sessions": 20,
+            "hours_per_day": (7.5, 8.5),
+            "browser_sessions_per_day": (1, 2),
+        }
+    elif level == "MEDIUM":
+        return {
+            "transactions_per_month": (60, 100),
+            "net_value_range": (8000, 35000),
+            "kpi_range": (70, 100),
+            "fraud_events_range": (12, 22),
+            "mouse_sessions_per_month": (50, 80),
+            "mouse_anomaly_score": (0.20, 0.40),
+            "work_sessions": 18,
+            "hours_per_day": (5.5, 6.5),
+            "browser_sessions_per_day": (1, 2),
+        }
+    else:  # LOW
+        return {
+            "transactions_per_month": (40, 70),
+            "net_value_range": (3000, 20000),
+            "kpi_range": (50, 80),
+            "fraud_events_range": (25, 40),
+            "mouse_sessions_per_month": (30, 55),
+            "mouse_anomaly_score": (0.40, 0.65),
+            "work_sessions": 14,
+            "hours_per_day": (4.0, 5.5),
+            "browser_sessions_per_day": (1, 2),
+        }
 
 
 # ============================================
 # HÀM TIỆN ÍCH
 # ============================================
-def setup_directories():
-    """Tạo thư mục cho tất cả nhân viên"""
+def setup_directories() -> None:
+    """
+    Create the folder structure for all employees and months.
+
+    A separate subdirectory is created for each month of each year for each
+    employee.  Each month directory also contains a `face_captures`
+    subdirectory.
+    """
     print("📁 Đang tạo thư mục...")
-
-    for employee in EMPLOYEES_CONFIG.keys():
-        # Thư mục nhân viên
-        emp_dir = os.path.join(BASE_DIR, employee)
-        os.makedirs(emp_dir, exist_ok=True)
-
-        # Thư mục cho từng tháng
+    count = 0
+    for emp in EMPLOYEES:
         for year in YEARS:
             for month in MONTHS:
-                month_dir = os.path.join(emp_dir, f"{year}_{month:02d}")
+                month_dir = os.path.join(BASE_DIR, emp, f"{year}_{month:02d}")
                 os.makedirs(month_dir, exist_ok=True)
-
-                # Thư mục face_captures
-                face_dir = os.path.join(month_dir, "face_captures")
-                os.makedirs(face_dir, exist_ok=True)
-
-    print("✅ Đã tạo xong thư mục cho 4 nhân viên")
+                os.makedirs(os.path.join(month_dir, "face_captures"), exist_ok=True)
+                count += 1
+    print(f"✅ Đã tạo {count} thư mục tháng.")
 
 
-def get_employee_config(employee):
-    """Lấy cấu hình theo cấp độ nhân viên"""
-    level = EMPLOYEES_CONFIG[employee]["level"]
+def random_datetime(year: int, month: int, start_hour: int = 8, end_hour: int = 20) -> datetime:
+    """
+    Generate a random `datetime` within the given month and time bounds.
 
-    if level == "HIGH":  # EM001 - Xuất sắc
-        return {
-            "orders_per_month": 120,
-            "revenue_range": (30000000, 60000000),
-            "profit_margin": (0.25, 0.35),
-            "completion_rate": 0.75,
-            "fraud_events_range": (5, 10),
-            "work_sessions": 22,
-            "hours_per_day": (7, 9),
-            "efficiency": (90, 100),
-            "mouse_anomaly_score": (0.05, 0.25)
-        }
-    elif level == "MEDIUM":  # EM003 và EM004 - Trung bình
-        return {
-            "orders_per_month": 90,
-            "revenue_range": (15000000, 40000000),
-            "profit_margin": (0.15, 0.25),
-            "completion_rate": 0.60,
-            "fraud_events_range": (10, 20),
-            "work_sessions": 18,
-            "hours_per_day": (5, 7),
-            "efficiency": (75, 90),
-            "mouse_anomaly_score": (0.25, 0.45)
-        }
-    else:  # EM002 - Cần cải thiện
-        return {
-            "orders_per_month": 60,
-            "revenue_range": (8000000, 25000000),
-            "profit_margin": (0.10, 0.20),
-            "completion_rate": 0.45,
-            "fraud_events_range": (30, 50),
-            "work_sessions": 15,
-            "hours_per_day": (3, 6),
-            "efficiency": (60, 80),
-            "mouse_anomaly_score": (0.45, 0.65)
-        }
+    Parameters
+    ----------
+    year : int
+        The target year.
+    month : int
+        The target month (1–12).
+    start_hour : int, optional
+        The earliest hour for the random time, by default 8.
+    end_hour : int, optional
+        The latest hour for the random time, by default 20.
+
+    Returns
+    -------
+    datetime
+        A datetime value within the month with random day, hour, minute and second.
+    """
+    # Determine number of days in the month
+    if month == 12:
+        days_in_month = 31
+    else:
+        days_in_month = (datetime(year, month + 1, 1) - timedelta(days=1)).day
+    day = random.randint(1, days_in_month)
+    hour = random.randint(start_hour, end_hour)
+    minute = random.randint(0, 59)
+    second = random.randint(0, 59)
+    return datetime(year, month, day, hour, minute, second)
 
 
 # ============================================
-# TẠO DỮ LIỆU SAP_DATA.XLSX
+# 1. TẠO DỮ LIỆU SAP_DATA.XLSX
 # ============================================
-def generate_orders_data(employee, year, month):
-    """Tạo sheet Orders"""
+
+def pick_revision_count(level: str) -> int:
+    r = random.random()
+    if level == "HIGH":
+        # avg ~1.3
+        return 1 if r < 0.60 else (2 if r < 0.90 else 3)
+    if level == "MEDIUM":
+        # avg ~2.0
+        return 1 if r < 0.25 else (2 if r < 0.70 else (3 if r < 0.95 else 4))
+    # LOW
+    # avg ~4.5
+    if r < 0.10: return 2
+    if r < 0.35: return 3
+    if r < 0.60: return 4
+    if r < 0.80: return 5
+    return random.choice([6, 7])
+
+def pick_stage(level: str) -> str:
+    # stage1: no delivery (chưa có delivery)
+    # stage2: delivery, no bill
+    # stage3: delivery + bill (complete)
+    r = random.random()
+    if level == "HIGH":
+        return "stage3" if r < 0.90 else ("stage2" if r < 0.97 else "stage1")
+    if level == "MEDIUM":
+        return "stage3" if r < 0.75 else ("stage2" if r < 0.93 else "stage1")
+    return "stage3" if r < 0.55 else ("stage2" if r < 0.85 else "stage1")
+
+def generate_reality_data(employee, year, month):
+    level = EMPLOYEE_LEVEL[employee]
     config = get_employee_config(employee)
-    orders = []
 
-    start_date = datetime(year, month, 1)
-    if month == 12:
-        end_date = datetime(year + 1, 1, 1) - timedelta(days=1)
+    # số Sales Doc unique / tháng (tổng số đơn)
+    if level == "HIGH":
+        n_docs = random.randint(120, 160)
+        net_rng = (18000, 45000)
+        cycle_days_rng = (1, 3)
+    elif level == "MEDIUM":
+        n_docs = random.randint(90, 120)
+        net_rng = (10000, 25000)
+        cycle_days_rng = (2, 4)
     else:
-        end_date = datetime(year, month + 1, 1) - timedelta(days=1)
+        n_docs = random.randint(70, 95)
+        net_rng = (6000, 15000)
+        cycle_days_rng = (4, 7)
 
-    customer_ids = [f"CUST{random.randint(1000, 9999)}" for _ in range(50)]
+    created_by = CREATED_BY_MAP[employee]
+    sales_docs = [str(random.randint(1000, 9999)) for _ in range(n_docs)]
+    delivery_pool = [f"8000{random.randint(1000, 9999)}" for _ in range(max(60, n_docs))]
+    bill_doc_pool = [str(random.randint(9000000000, 9999999999)) for _ in range(max(60, n_docs))]  # digits only
 
-    for i in range(config["orders_per_month"]):
-        day_offset = random.randint(0, (end_date - start_date).days)
-        order_date = start_date + timedelta(days=day_offset)
+    # Nếu bạn đang dùng 15 cột (đã bỏ Deliv.Date & Billing Date) thì dùng columns A..O:
+    columns = [
+        'Sales Doc.', 'Created On', 'Time', 'Created By', 'Delivery',
+        'Created By', 'Time', 'Created On',
+        'Bill. Doc.', 'Net Value', 'Curr.', 'Created By', 'Created On', 'Time', 'CustRefDat'
+    ]
 
-        revenue = random.randint(*config["revenue_range"])
-        profit_margin = random.uniform(*config["profit_margin"])
-        profit = int(revenue * profit_margin)
+    rows = []
+    for sd in sales_docs:
+        stage = pick_stage(level)
+        k = pick_revision_count(level)
 
-        if random.random() < config["completion_rate"]:
-            status = "Completed"
-            processing_time = random.randint(10, 60)
-        else:
-            status = random.choice(["Processing", "Pending", "Review"])
-            processing_time = random.randint(60, 180)
+        # tạo “mốc” cho đơn
+        base_dt = random_datetime(year, month, 8, 18)
+        created_on_b = base_dt.strftime("%Y-%m-%d")
+        time_c = base_dt.strftime("%H:%M:%S")
 
-        order = {
-            "Order_ID": f"ORD{month:02d}{i + 1:04d}",
-            "Order_Date": order_date.strftime("%Y-%m-%d"),
-            "Customer": random.choice(customer_ids),
-            "Revenue": revenue,
-            "Profit": profit,
-            "Edit_Count": random.randint(0, 3),
-            "Processing_Time": processing_time,
-            "Status": status,
-            "Employee_ID": employee,
-            "Product_Type": random.choice(PRODUCT_TYPES),
-            "Payment_Method": random.choice(PAYMENT_METHODS),
-            "Region": random.choice(REGIONS)
-        }
-        orders.append(order)
+        delivery = random.choice(delivery_pool) if stage in ("stage2", "stage3") else ""
+        bill_doc = random.choice(bill_doc_pool) if stage == "stage3" else ""
 
-    return pd.DataFrame(orders)
+        # thời điểm xử lý sau khi có delivery (để điền các cột G/H/M/N)
+        proc_dt = base_dt + timedelta(days=random.randint(0, 5))
+        time_g = proc_dt.strftime("%H:%M:%S")
+        created_on_h = proc_dt.strftime("%Y-%m-%d")
 
+        # chu kỳ đơn hàng (CustRefDat - Created On)
+        cust_ref = (base_dt + timedelta(days=random.randint(*cycle_days_rng))).strftime("%Y-%m-%d")
 
-def generate_daily_performance_data(employee, year, month):
-    """Tạo sheet Daily_Performance"""
-    config = get_employee_config(employee)
-    daily_data = []
+        # tạo k dòng: k-1 dòng “đang xử lý/sửa”, 1 dòng “trạng thái cuối”
+        # - HIGH: đa số sửa ít -> các dòng trước thường stage1 hoặc stage2
+        # - MED/LOW: sửa nhiều hơn
+        for i in range(k):
+            is_last = (i == k - 1)
 
-    if month == 12:
-        num_days = 31
-    else:
-        num_days = (datetime(year, month + 1, 1) - datetime(year, month, 1)).days
+            if stage == "stage1":
+                # Delivery rỗng -> E..O trống, A..D có dữ liệu
+                row = [sd, created_on_b, time_c, created_by] + [""] * (len(columns) - 4)
+                rows.append(row)
+                continue
 
-    for day in range(1, num_days + 1):
-        date = datetime(year, month, day)
-        is_weekend = date.weekday() >= 5
+            if stage == "stage2":
+                # A..H có dữ liệu, I..O trống
+                row = [
+                    sd, created_on_b, time_c, created_by,
+                    delivery, created_by, time_g, created_on_h
+                ] + [""] * (len(columns) - 8)
+                rows.append(row)
+                continue
 
-        if is_weekend:
-            if random.random() < 0.3:
-                efficiency = random.uniform(config["efficiency"][0] - 10, config["efficiency"][1] - 5)
-                tasks = random.randint(1, 3)
+            # stage3
+            if not is_last:
+                # dòng sửa trước khi hoàn tất: cho về stage2 để tạo “sửa đổi”
+                row = [
+                    sd, created_on_b, time_c, created_by,
+                    delivery, created_by, time_g, created_on_h
+                ] + [""] * (len(columns) - 8)
+                rows.append(row)
             else:
-                efficiency = 0
-                tasks = 0
-        else:
-            efficiency = random.uniform(*config["efficiency"])
-            tasks = random.randint(2, 5)
+                # dòng hoàn tất: full A..O
+                net_value = round(random.uniform(*net_rng), 2)
+                row = [
+                    sd, created_on_b, time_c, created_by,
+                    delivery, created_by, time_g, created_on_h,
+                    bill_doc, net_value, "USD",
+                    created_by, created_on_h, time_g, cust_ref
+                ]
+                rows.append(row)
 
-        if tasks > 0:
-            revenue_per_task = random.randint(1000000, 5000000)
-            total_revenue = tasks * revenue_per_task * (efficiency / 100)
-            total_profit = total_revenue * random.uniform(0.1, 0.3)
-        else:
-            total_revenue = 0
-            total_profit = 0
-
-        daily_entry = {
-            "Date": date.strftime("%Y-%m-%d"),
-            "Efficiency_Score": round(efficiency, 1),
-            "Tasks_Completed": tasks,
-            "Total_Revenue": int(total_revenue),
-            "Total_Profit": int(total_profit)
-        }
-        daily_data.append(daily_entry)
-
-    return pd.DataFrame(daily_data)
+    df = pd.DataFrame(rows, columns=columns)
+    return df
 
 
-# ============================================
-# TẠO DỮ LIỆU WORK_LOGS - ĐÃ BỔ SUNG BROWSER_SESSIONS
-# ============================================
-def generate_fraud_events_data(employee, year, month):
-    """Tạo sheet Fraud_Events"""
+def generate_kpi_data(employee: str) -> pd.DataFrame:
+    """
+    Generate a single-row DataFrame for the KPI sheet.
+
+    Each KPI value is randomly chosen within the configured range for the
+    employee's level.  The DataFrame has a single column `KPI_NUM`.
+    """
     config = get_employee_config(employee)
-    fraud_events = []
+    kpi_value = random.randint(*config["kpi_range"])
+    return pd.DataFrame({'KPI_NUM': [kpi_value]})
 
+
+# ============================================
+# 2. TẠO DỮ LIỆU WORK_LOGS (giữ nguyên mẫu)
+# ============================================
+
+def generate_fraud_events_data(employee: str, year: int, month: int) -> pd.DataFrame:
+    config = get_employee_config(employee)
     num_events = random.randint(*config["fraud_events_range"])
 
-    for i in range(num_events):
-        day = random.randint(1, 28)
-        hour = random.randint(8, 20)
-        minute = random.randint(0, 59)
+    modules = ["Browser", "Mouse", "Face"]
+    event_types = {
+        "Browser": ["BROWSER_OPEN", "SESSION_START", "RAPID_PAUSE", "TAB_SWITCH", "INACTIVITY_ALERT"],
+        "Mouse": ["MOUSE_SESSION", "ANOMALY_DETECTED", "RAPID_PAUSE_DETECTED", "BEHAVIOR_ANOMALY"],
+        "Face": ["FACE_VERIFICATION", "LIVENESS_CHECK", "SPOOFING_DETECTED", "FACE_MATCH", "FACE_MISMATCH"],
+    }
 
-        timestamp = datetime(year, month, day, hour, minute, random.randint(0, 59))
-        module = random.choice(MODULES)
-        event_type = random.choice(EVENT_TYPES[module])
+    columns = [
+        'Timestamp', 'Event_Type', 'Details', 'User', 'Session_ID',
+        'Severity', 'IsFraud', 'Date', 'Time', 'Module',
+    ]
+
+    rows = []
+    for i in range(num_events):
+        ts = random_datetime(year, month, 7, 22)
+        module = random.choice(modules)
+        event_type = random.choice(event_types[module])
 
         if module == "Mouse":
             details = f"Mouse anomaly detected - Score: {random.uniform(0.7, 0.95):.3f}"
@@ -233,358 +340,303 @@ def generate_fraud_events_data(employee, year, month):
             details = f"Face verification failed - Similarity: {random.uniform(0.2, 0.5):.3f}"
             severity = "WARNING"
         else:
-            details = f"Browser suspicious activity detected"
+            details = "Browser suspicious activity detected"
             severity = random.choice(["WARNING", "CRITICAL"])
 
-        fraud_event = {
-            "Timestamp": timestamp.strftime("%Y-%m-%d %H:%M:%S"),
-            "Event_Type": event_type,
-            "Details": details,
-            "User": employee,  # Sử dụng mã nhân viên thay vì tên
-            "Session_ID": f"SESS_{year}{month:02d}{day:02d}_{i:03d}",
-            "Severity": severity,
-            "IsFraud": 1,
-            "Date": timestamp.strftime("%Y-%m-%d"),
-            "Time": timestamp.strftime("%H:%M:%S"),
-            "Module": module
-        }
-        fraud_events.append(fraud_event)
+        session_id = f"SESS_{year}{month:02d}{ts.day:02d}_{i:03d}"
 
-    return pd.DataFrame(fraud_events)
+        rows.append({
+            'Timestamp': ts.strftime("%Y-%m-%d %H:%M:%S"),
+            'Event_Type': event_type,
+            'Details': details,
+            'User': employee,
+            'Session_ID': session_id,
+            'Severity': severity,
+            'IsFraud': 1,
+            'Date': ts.strftime("%Y-%m-%d"),
+            'Time': ts.strftime("%H:%M:%S"),
+            'Module': module,
+        })
+    return pd.DataFrame(rows, columns=columns)
 
 
-def generate_mouse_details_data(employee, year, month):
-    """Tạo sheet Mouse_Details"""
+def generate_mouse_details_data(employee: str, year: int, month: int) -> pd.DataFrame:
     config = get_employee_config(employee)
-    mouse_details = []
+    num_sessions = random.randint(*config["mouse_sessions_per_month"])
 
-    work_days = config["work_sessions"]
-    sessions_per_day = random.randint(3, 5)
-    total_sessions = work_days * sessions_per_day
+    columns = [
+        'Timestamp', 'Event_Type', 'Details', 'User', 'Session_ID', 'Severity', 'IsFraud',
+        'Date', 'Time', 'Module', 'TotalEvents', 'TotalMoves', 'TotalDistance',
+        'XAxisDistance', 'YAxisDistance', 'XFlips', 'YFlips', 'MovementTimeSpan',
+        'Velocity', 'Acceleration', 'XVelocity', 'YVelocity', 'XAcceleration',
+        'YAcceleration', 'DurationSeconds', 'AnomalyScore',
+    ]
 
-    session_counter = 0
+    rows = []
+    for i in range(num_sessions):
+        ts = random_datetime(year, month, 8, 18)
+        is_fraud = 1 if random.random() < 0.08 else 0
+        if is_fraud:
+            anomaly_score = random.uniform(0.7, 0.95)
+            severity = "CRITICAL"
+        else:
+            anomaly_score = random.uniform(*config["mouse_anomaly_score"])
+            severity = "INFO"
 
-    for day in range(1, 29):
-        date = datetime(year, month, day)
-        if date.weekday() >= 5 and random.random() > 0.3:
-            continue
+        total_events = random.randint(5000, 30000)
+        total_moves = total_events
+        total_distance = random.uniform(5000, 40000)
+        x_dist = total_distance * 0.6
+        y_dist = total_distance * 0.4
+        x_flips = random.randint(0, 50)
+        y_flips = random.randint(0, 30)
+        movement_time = random.uniform(30, 180)
+        velocity = total_distance / movement_time
+        acceleration = random.uniform(5, 50)
+        x_vel = x_dist / movement_time
+        y_vel = y_dist / movement_time
+        x_acc = random.uniform(2, 30)
+        y_acc = random.uniform(2, 30)
 
-        if session_counter >= total_sessions:
-            break
+        session_id = f"MOUSE_{year}{month:02d}{ts.day:02d}_{i:03d}"
 
-        for session in range(sessions_per_day):
-            if session_counter >= total_sessions:
-                break
-
-            hour = random.randint(9, 17)
-            minute = random.randint(0, 59)
-            timestamp = datetime(year, month, day, hour, minute, random.randint(0, 59))
-
-            if random.random() < 0.1:
-                is_fraud = 1
-                anomaly_score = random.uniform(0.8, 0.95)
-                severity = "CRITICAL"
-            else:
-                is_fraud = 0
-                anomaly_score = random.uniform(*config["mouse_anomaly_score"])
-                severity = "INFO"
-
-            total_events = random.randint(5000, 30000)
-            total_distance = random.uniform(5000, 40000)
-            x_distance = total_distance * 0.6
-            y_distance = total_distance * 0.4
-            movement_time = random.uniform(30, 180)
-
-            mouse_detail = {
-                "Timestamp": timestamp.strftime("%Y-%m-%d %H:%M:%S"),
-                "Event_Type": "MOUSE_SESSION",
-                "Details": f"Mouse session - Score: {anomaly_score:.3f}",
-                "User": employee,  # Sử dụng mã nhân viên thay vì tên
-                "Session_ID": f"MOUSE_{year}{month:02d}{day:02d}_{session:03d}",
-                "Severity": severity,
-                "IsFraud": is_fraud,
-                "Date": timestamp.strftime("%Y-%m-%d"),
-                "Time": timestamp.strftime("%H:%M:%S"),
-                "Module": "Mouse",
-                "TotalEvents": total_events,
-                "TotalMoves": total_events,
-                "TotalDistance": round(total_distance, 2),
-                "XAxisDistance": round(x_distance, 2),
-                "YAxisDistance": round(y_distance, 2),
-                "XFlips": random.randint(0, 50),
-                "YFlips": random.randint(0, 30),
-                "MovementTimeSpan": round(movement_time, 2),
-                "Velocity": round(total_distance / movement_time, 2),
-                "Acceleration": round(random.uniform(5, 50), 2),
-                "XVelocity": round(x_distance / movement_time, 2),
-                "YVelocity": round(y_distance / movement_time, 2),
-                "XAcceleration": round(random.uniform(2, 30), 2),
-                "YAcceleration": round(random.uniform(2, 30), 2),
-                "DurationSeconds": round(movement_time, 2),
-                "AnomalyScore": round(anomaly_score, 3)
-            }
-            mouse_details.append(mouse_detail)
-            session_counter += 1
-
-    return pd.DataFrame(mouse_details)
+        rows.append({
+            'Timestamp': ts.strftime("%Y-%m-%d %H:%M:%S"),
+            'Event_Type': "MOUSE_SESSION",
+            'Details': f"Mouse session - Score: {anomaly_score:.3f}",
+            'User': employee,
+            'Session_ID': session_id,
+            'Severity': severity,
+            'IsFraud': is_fraud,
+            'Date': ts.strftime("%Y-%m-%d"),
+            'Time': ts.strftime("%H:%M:%S"),
+            'Module': "Mouse",
+            'TotalEvents': total_events,
+            'TotalMoves': total_moves,
+            'TotalDistance': round(total_distance, 2),
+            'XAxisDistance': round(x_dist, 2),
+            'YAxisDistance': round(y_dist, 2),
+            'XFlips': x_flips,
+            'YFlips': y_flips,
+            'MovementTimeSpan': round(movement_time, 2),
+            'Velocity': round(velocity, 2),
+            'Acceleration': round(acceleration, 2),
+            'XVelocity': round(x_vel, 2),
+            'YVelocity': round(y_vel, 2),
+            'XAcceleration': round(x_acc, 2),
+            'YAcceleration': round(y_acc, 2),
+            'DurationSeconds': round(movement_time, 2),
+            'AnomalyScore': round(anomaly_score, 3),
+        })
+    return pd.DataFrame(rows, columns=columns)
 
 
-def generate_browser_sessions_data(employee, year, month):
-    """Tạo sheet Browser_Sessions"""
+def generate_browser_sessions_data(employee: str, year: int, month: int) -> pd.DataFrame:
     config = get_employee_config(employee)
-    browser_sessions = []
-
     work_days = config["work_sessions"]
-    sessions_counter = 0
 
-    for day in range(1, 29):
+    rows = []
+    if month == 12:
+        days_in_month = 31
+    else:
+        days_in_month = (datetime(year, month + 1, 1) - timedelta(days=1)).day
+
+    work_day_count = 0
+    for day in range(1, days_in_month + 1):
         date = datetime(year, month, day)
-        if date.weekday() >= 5:
+        # Skip weekends unless 20% chance of weekend work
+        if date.weekday() >= 5 and random.random() > 0.2:
             continue
-
-        if sessions_counter >= work_days:
+        if work_day_count >= work_days:
             break
+        work_day_count += 1
 
-        num_sessions_today = random.randint(1, 2)
-
-        for session_num in range(num_sessions_today):
+        num_sessions = random.randint(*config["browser_sessions_per_day"])
+        for s in range(num_sessions):
             start_hour = random.randint(8, 15)
             start_minute = random.randint(0, 59)
             start_time = datetime(year, month, day, start_hour, start_minute, 0)
 
-            hours_worked = random.uniform(*config["hours_per_day"]) / num_sessions_today
+            hours_worked = random.uniform(*config["hours_per_day"]) / num_sessions
             total_seconds = int(hours_worked * 3600)
-
             end_time = start_time + timedelta(seconds=total_seconds)
+
             hours = int(hours_worked)
             minutes = int((hours_worked - hours) * 60)
+            total_time_str = f"{hours:02d}:{minutes:02d}:00"
 
-            browser_session = {
-                "Session_ID": f"BROWSER_{year}{month:02d}{day:02d}_{session_num:02d}",
-                "User": employee,  # Sử dụng mã nhân viên thay vì tên
-                "Session_Start": start_time.strftime("%Y-%m-%d %H:%M:%S"),
-                "Session_End": end_time.strftime("%Y-%m-%d %H:%M:%S"),
-                "Total_Seconds": total_seconds,
-                "Total_Time": f"{hours:02d}:{minutes:02d}:00",
-                "Date": start_time.strftime("%Y-%m-%d"),
-                "Module": "Browser_Session"
-            }
-            browser_sessions.append(browser_session)
+            session_id = f"BROWSER_{year}{month:02d}{day:02d}_{s:02d}"
 
-        sessions_counter += 1
-
-    return pd.DataFrame(browser_sessions)
+            rows.append({
+                'Session_ID': session_id,
+                'User': employee,
+                'Session_Start': start_time.strftime("%Y-%m-%d %H:%M:%S"),
+                'Session_End': end_time.strftime("%Y-%m-%d %H:%M:%S"),
+                'Total_Seconds': total_seconds,
+                'Total_Time': total_time_str,
+                'Date': start_time.strftime("%Y-%m-%d"),
+                'Module': "Browser_Session",
+            })
+    return pd.DataFrame(rows)
 
 
 # ============================================
-# HÀM CHÍNH TẠO DỮ LIỆU
+# HÀM CHÍNH: TẠO TOÀN BỘ DỮ LIỆU
 # ============================================
-def generate_complete_data():
-    """Tạo dữ liệu hoàn chỉnh cho tất cả nhân viên và tháng"""
+def generate_all_data() -> None:
+    """
+    Generate all data files for each employee, year and month.
+
+    This function orchestrates creation of directories, generation of
+    SAP and WORK_LOGS files and prints a summary at the end.  It is
+    interactive and will prompt the user before generating the files.
+    """
     print("=" * 70)
-    print("🚀 TẠO DỮ LIỆU HOÀN CHỈNH - POWER SIGHT SYSTEM")
+    print("🚀 TẠO DỮ LIỆU HOÀN CHỈNH 2024-2026 - POWER SIGHT SYSTEM")
     print("=" * 70)
     print("👥 Nhân viên: EM001 (Xuất sắc), EM002 (Cần cải thiện), EM003, EM004 (Trung bình)")
-    print("📅 Thời gian: 12 tháng năm 2026")
+    print("📅 Thời gian: 3 năm (2024, 2025, 2026) - 12 tháng mỗi năm")
     print("=" * 70)
 
     setup_directories()
+
     total_files = 0
+    total_rows = {"sap_reality": 0, "fraud": 0, "mouse": 0, "browser": 0}
 
-    for employee, config in EMPLOYEES_CONFIG.items():
-        level = config["level"]
-        color = config["color"]
-
-        print(f"\n{color} Đang tạo dữ liệu cho {employee} ({level})...")
-
+    for emp in EMPLOYEES:
+        print(f"\n{EMPLOYEE_COLOR[emp]} {emp} ({EMPLOYEE_LEVEL[emp]})")
         for year in YEARS:
             for month in MONTHS:
-                print(f"  📅 Tháng {year}-{month:02d}", end=" ")
+                month_str = f"{year}_{month:02d}"
+                print(f"  📅 {month_str}", end=" ")
 
-                try:
-                    month_dir = os.path.join(BASE_DIR, employee, f"{year}_{month:02d}")
+                month_dir = os.path.join(BASE_DIR, emp, month_str)
 
-                    # ==================== TẠO SAP_DATA.XLSX ====================
-                    orders_df = generate_orders_data(employee, year, month)
-                    daily_df = generate_daily_performance_data(employee, year, month)
+                # ---------- SAP_DATA.XLSX ----------
+                reality_df = generate_reality_data(emp, year, month)
+                kpi_df = generate_kpi_data(emp)
 
-                    sap_file = os.path.join(month_dir, "sap_data.xlsx")
-                    with pd.ExcelWriter(sap_file, engine='openpyxl') as writer:
-                        orders_df.to_excel(writer, sheet_name='Orders', index=False)
-                        daily_df.to_excel(writer, sheet_name='Daily_Performance', index=False)
+                sap_file = os.path.join(month_dir, "sap_data.xlsx")
+                with pd.ExcelWriter(sap_file, engine='openpyxl') as writer:
+                    reality_df.to_excel(writer, sheet_name='Reality', index=False)
+                    kpi_df.to_excel(writer, sheet_name='KPI', index=False)
 
-                    # ==================== TẠO WORK_LOGS.XLSX ====================
-                    fraud_df = generate_fraud_events_data(employee, year, month)
-                    mouse_df = generate_mouse_details_data(employee, year, month)
-                    browser_df = generate_browser_sessions_data(employee, year, month)
+                # ---------- WORK_LOGS_xxx.XLSX ----------
+                fraud_df = generate_fraud_events_data(emp, year, month)
+                mouse_df = generate_mouse_details_data(emp, year, month)
+                browser_df = generate_browser_sessions_data(emp, year, month)
 
-                    # Tên file work_logs thống nhất
-                    work_logs_file = os.path.join(month_dir, f"work_logs_{employee}_{year}_{month:02d}.xlsx")
-                    with pd.ExcelWriter(work_logs_file, engine='openpyxl') as writer:
-                        fraud_df.to_excel(writer, sheet_name='Fraud_Events', index=False)
-                        mouse_df.to_excel(writer, sheet_name='Mouse_Details', index=False)
-                        browser_df.to_excel(writer, sheet_name='Browser_Sessions', index=False)
+                work_file = os.path.join(month_dir, f"work_logs_{emp}_{year}_{month:02d}.xlsx")
+                with pd.ExcelWriter(work_file, engine='openpyxl') as writer:
+                    fraud_df.to_excel(writer, sheet_name='Fraud_Events', index=False)
+                    mouse_df.to_excel(writer, sheet_name='Mouse_Details', index=False)
+                    browser_df.to_excel(writer, sheet_name='Browser_Sessions', index=False)
 
-                    total_files += 2
-                    print(f"✅ ({len(orders_df)} đơn, {len(fraud_df)} fraud, {len(browser_df)} phiên)")
+                total_files += 2
+                total_rows["sap_reality"] += len(reality_df)
+                total_rows["fraud"] += len(fraud_df)
+                total_rows["mouse"] += len(mouse_df)
+                total_rows["browser"] += len(browser_df)
 
-                except Exception as e:
-                    print(f"❌ Lỗi: {str(e)[:50]}...")
-                    continue
+                kpi_val = kpi_df.iloc[0, 0]
+                print(f"✅ (R:{len(reality_df)} | K:{kpi_val} | F:{len(fraud_df)} | M:{len(mouse_df)} | B:{len(browser_df)})")
 
-    print(f"\n{'=' * 70}")
-    print(f"🎉 HOÀN THÀNH! Đã tạo {total_files} file")
-    print(f"📁 Vị trí: {BASE_DIR}")
-
-    create_summary_report()
-    return total_files
-
-
-def create_summary_report():
-    """Tạo báo cáo tổng hợp"""
-    print("\n📊 TẠO BÁO CÁO TỔNG HỢP...")
-
-    summary_data = []
-
-    for employee, config in EMPLOYEES_CONFIG.items():
-        level = config["level"]
-
-        if level == "HIGH":
-            total_orders = 120 * 12
-            total_revenue = total_orders * 45000000
-            total_fraud = 30 * 12
-            total_work_hours = 8 * 22 * 12
-            efficiency = "90-100%"
-            rating = "⭐️⭐️⭐️⭐️⭐️"
-        elif level == "MEDIUM":
-            total_orders = 90 * 12
-            total_revenue = total_orders * 27500000
-            total_fraud = 55 * 12
-            total_work_hours = 6 * 18 * 12
-            efficiency = "75-90%"
-            rating = "⭐️⭐️⭐️"
-        else:
-            total_orders = 60 * 12
-            total_revenue = total_orders * 16500000
-            total_fraud = 85 * 12
-            total_work_hours = 4.5 * 15 * 12
-            efficiency = "60-80%"
-            rating = "⭐️⭐️"
-
-        summary_data.append({
-            "Nhân viên": employee,
-            "Cấp độ": level,
-            "Tổng đơn hàng": f"{total_orders:,}",
-            "Tổng doanh thu": f"${total_revenue / 1000000:,.0f}M",
-            "Sự kiện gian lận": f"{total_fraud:,}",
-            "Giờ làm việc": f"{total_work_hours:,} giờ",
-            "Hiệu suất": efficiency,
-            "Đánh giá": rating
-        })
-
-    summary_df = pd.DataFrame(summary_data)
-    report_file = os.path.join(BASE_DIR, "summary_report_2026.xlsx")
-
-    with pd.ExcelWriter(report_file, engine='openpyxl') as writer:
-        summary_df.to_excel(writer, sheet_name='Tổng quan', index=False)
-
-        comparison_data = {
-            'Chỉ số': ['Doanh thu trung bình/đơn', 'Tỷ lệ hoàn thành', 'Lợi nhuận biên',
-                       'Sự kiện gian lận/tháng', 'Giờ làm việc/tháng', 'Hiệu suất làm việc'],
-            'EM001 (Xuất sắc)': ['$35-60M', '75%', '25-35%', '20-40', '~176 giờ', '90-100%'],
-            'EM002 (Cần cải thiện)': ['$8-25M', '45%', '10-20%', '70-100', '~68 giờ', '60-80%'],
-            'EM003 & EM004 (Trung bình)': ['$15-40M', '60%', '15-25%', '40-70', '~108 giờ', '75-90%']
-        }
-
-        comparison_df = pd.DataFrame(comparison_data)
-        comparison_df.to_excel(writer, sheet_name='So sánh', index=False)
-
-    print(f"✅ Đã lưu báo cáo: {report_file}")
+    # ========== BÁO CÁO TỔNG KẾT ==========
     print("\n" + "=" * 70)
-    print("BÁO CÁO TỔNG HỢP DỮ LIỆU 2026")
+    print("📊 TỔNG KẾT DỮ LIỆU ĐÃ TẠO")
     print("=" * 70)
-    print(summary_df.to_string(index=False))
+    print(f"📁 Thư mục gốc: {BASE_DIR}")
+    print(f"📄 Tổng số file Excel: {total_files} (2 file/tháng × 4 nhân viên × 36 tháng = 288 file)")
+    print(f"   - sap_data.xlsx: Reality: {total_rows['sap_reality']} dòng")
+    print(f"   - work_logs: Fraud_Events: {total_rows['fraud']} dòng")
+    print(f"   - work_logs: Mouse_Details: {total_rows['mouse']} dòng")
+    print(f"   - work_logs: Browser_Sessions: {total_rows['browser']} dòng")
     print("=" * 70)
-
-
-def verify_data():
-    """Kiểm tra dữ liệu đã tạo"""
-    print("\n🔍 KIỂM TRA DỮ LIỆU...")
-
-    for employee in EMPLOYEES_CONFIG.keys():
-        print(f"\n{EMPLOYEES_CONFIG[employee]['color']} {employee}:")
-
-        for month in [1, 6, 12]:
-            month_dir = os.path.join(BASE_DIR, employee, f"2026_{month:02d}")
-
-            sap_file = os.path.join(month_dir, "sap_data.xlsx")
-            if os.path.exists(sap_file):
-                try:
-                    sap_xls = pd.ExcelFile(sap_file)
-                    orders_count = len(pd.read_excel(sap_xls, sheet_name='Orders'))
-                    daily_count = len(pd.read_excel(sap_xls, sheet_name='Daily_Performance'))
-                    print(f"  Tháng {month}: sap_data.xlsx ✅ ({orders_count} đơn, {daily_count} ngày)")
-                except:
-                    print(f"  Tháng {month}: sap_data.xlsx ❌")
-            else:
-                print(f"  Tháng {month}: sap_data.xlsx ❌ KHÔNG TỒN TẠI")
-
-            work_file = os.path.join(month_dir, f"work_logs_{employee}_2026_{month:02d}.xlsx")
-            if os.path.exists(work_file):
-                try:
-                    work_xls = pd.ExcelFile(work_file)
-                    fraud_count = len(pd.read_excel(work_xls, sheet_name='Fraud_Events'))
-                    mouse_count = len(pd.read_excel(work_xls, sheet_name='Mouse_Details'))
-                    browser_count = len(pd.read_excel(work_xls, sheet_name='Browser_Sessions'))
-                    print(f"  Tháng {month}: work_logs.xlsx ✅ ({fraud_count} fraud, {mouse_count} chuột, {browser_count} phiên)")
-                except:
-                    print(f"  Tháng {month}: work_logs.xlsx ❌")
-            else:
-                print(f"  Tháng {month}: work_logs.xlsx ❌ KHÔNG TỒN TẠI")
-
-    print("\n✅ Kiểm tra hoàn tất!")
-
-
-# ============================================
-# HÀM MAIN
-# ============================================
-if __name__ == "__main__":
-    print("=" * 70)
-    print("POWER SIGHT - CÔNG CỤ TẠO DỮ LIỆU HOÀN CHỈNH")
-    print("=" * 70)
+    print("🎉 HOÀN THÀNH!")
 
     try:
-        import openpyxl
-        print("✅ openpyxl: ĐÃ SẴN SÀNG")
-    except:
-        print("❌ openpyxl: CHƯA CÓ. Cài đặt: pip install openpyxl")
-        exit(1)
+        os.startfile(BASE_DIR)
+        print("📂 Đã mở thư mục chứa dữ liệu")
+    except Exception:
+        pass
 
-    print(f"\n⚠️  Bạn sắp tạo dữ liệu cho:")
-    print(f"   • 4 nhân viên: EM001, EM002, EM003, EM004")
-    print(f"   • 12 tháng năm 2026")
-    print(f"   • Tổng số file: 96 file Excel")
-    print(f"\n📁 Vị trí lưu: {BASE_DIR}")
 
-    confirm = input("\n⚠️  Tiếp tục? (yes/no): ")
+# ============================================
+# KIỂM TRA NHANH
+# ============================================
+def quick_check() -> None:
+    """
+    Quickly inspect a generated file to ensure empty‑field rules and date
+    formats are respected.
 
-    if confirm.lower() == 'yes':
-        total_files = generate_complete_data()
-        verify_data()
+    This check will examine one month for EM001 and report on blank
+    behaviour for Delivery and Bill. Doc. columns.  It does not modify any
+    data.
+    """
+    print("\n🔍 KIỂM TRA NHANH QUY TẮC TRỐNG & ĐỊNH DẠNG NGÀY...")
+    test_emp = "EM001"
+    test_year = 2026
+    test_month = 1
+    month_dir = os.path.join(BASE_DIR, test_emp, f"{test_year}_{test_month:02d}")
+    sap_path = os.path.join(month_dir, "sap_data.xlsx")
+    if os.path.exists(sap_path):
+        df = pd.read_excel(sap_path, sheet_name='Reality')
+        kpi_df = pd.read_excel(sap_path, sheet_name='KPI')
+        print(f"\n✅ {sap_path}: {len(df)} dòng Reality, KPI = {kpi_df.iloc[0,0]}")
 
-        print(f"\n{'=' * 70}")
-        print("🎉 TẤT CẢ ĐÃ HOÀN THÀNH!")
-        print(f"📊 Tổng số file đã tạo: {total_files}")
-        print(f"👥 4 nhân viên với 3 cấp độ khác nhau")
-        print(f"📅 12 tháng dữ liệu năm 2026")
-        print(f"📁 Kiểm tra thư mục: {BASE_DIR}")
-        print("=" * 70)
+        # Check Created On format (length 10)
+        sample_created_on = df['Created On'].iloc[0]
+        if isinstance(sample_created_on, str) and len(sample_created_on) == 10:
+            print("   - Created On (cột B) đúng định dạng ngày.")
+        else:
+            print("   - Created On (cột B) SAI định dạng!")
 
-        try:
-            os.startfile(BASE_DIR)
-            print("📂 Đã mở thư mục chứa dữ liệu")
-        except:
-            pass
+        # Check Delivery empty rows
+        delivery_empty = df[df['Delivery'].isna() | (df['Delivery'] == '')]
+        if len(delivery_empty) > 0:
+            row = delivery_empty.iloc[0]
+            cols_after = df.columns[4:]  # E..O
+            all_empty = all(pd.isna(row[col]) or row[col] == '' for col in cols_after)
+            print(f"   - Delivery rỗng: {len(delivery_empty)} dòng → all empty after: {all_empty}")
+
+        # Check Bill. Doc. empty rows (with Delivery present)
+        bill_empty = df[(df['Delivery'].notna()) & (df['Delivery'] != '') & (df['Bill. Doc.'].isna() | (df['Bill. Doc.'] == ''))]
+        if len(bill_empty) > 0:
+            row = bill_empty.iloc[0]
+            # K..O correspond to index 8..14 (zero-based)
+            cols_after = df.columns[8:]
+            all_empty = all(pd.isna(row[col]) or row[col] == '' for col in cols_after)
+            print(f"   - Bill. Doc. rỗng: {len(bill_empty)} dòng → all empty after: {all_empty}")
+
+        # Ensure Bill. Doc. has no TMP or non‑numeric characters
+        bill_values = df['Bill. Doc.'].dropna().astype(str)
+        has_tmp = any(not val.isdigit() for val in bill_values)
+        print(f"   - Bill. Doc. chỉ chứa số? {not has_tmp}")
 
     else:
-        print("❌ Đã hủy tạo dữ liệu")
+        print("❌ Chưa có file để kiểm tra, hãy chạy generate trước.")
+    print("\n✅ Kiểm tra nhanh hoàn tất.")
+
+
+# ============================================
+# CHẠY CHƯƠNG TRÌNH
+# ============================================
+if __name__ == "__main__":
+    try:
+        import openpyxl  # noqa: F401
+    except ImportError:
+        print("❌ Thiếu thư viện openpyxl. Cài đặt: pip install openpyxl")
+        exit(1)
+
+    print("⚠️  Bạn sắp tạo dữ liệu cho:")
+    print("   • 4 nhân viên (EM001, EM002, EM003, EM004)")
+    print("   • 3 năm (2024, 2025, 2026) × 12 tháng = 36 tháng")
+    print("   • Mỗi tháng 2 file → Tổng 288 file Excel")
+    print(f"   • Đường dẫn lưu: {BASE_DIR}\n")
+
+    confirm = input("⚠️  Tiếp tục? (yes/no): ")
+    if confirm.lower() == 'yes':
+        generate_all_data()
+        quick_check()
+    else:
+        print("❌ Đã huỷ.")

@@ -3,13 +3,12 @@
 Manager Chatbot - Chatbot version for manager
 Interface synchronized with employee_chatbot
 """
-import json
 import sys
 import os
 import requests
 from pathlib import Path
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 import traceback
 import pandas as pd
 
@@ -36,7 +35,7 @@ except ImportError:
     Config = None
 
 try:
-    from Chatbot.gemini_analyzer import GeminiAnalyzer
+    from MG.gemini_analyzer import GeminiAnalyzer
 
     gemini_available = True
 except ImportError as e:

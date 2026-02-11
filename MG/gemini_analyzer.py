@@ -1,7 +1,7 @@
 # gemini_analyzer.py - Gemini API (google.genai) + quota-aware fallback
 # Optimized for flexible, mentor-style, XAI responses (no data repetition)
 # Cập nhật để lấy dữ liệu từ DataProcessor
-
+import re
 import sys
 import os
 from datetime import datetime
@@ -442,8 +442,10 @@ class GeminiAnalyzer:
         question_lower = question.lower()
 
         # Câu hỏi về nhân viên cụ thể
-        employee_patterns = ['em001', 'em002', 'em003', 'em004', 'nhân viên', 'của em', 'của nhân viên']
-        if any(pattern in question_lower for pattern in employee_patterns):
+        employee_patterns = ['nhân viên', 'của em', 'của nhân viên']
+
+        # kiểm tra em + 3 chữ số (000–999)
+        if re.search(r'\bem\d{3}\b', question_lower) or any(p in question_lower for p in employee_patterns):
             return "employee_specific"
 
         # Câu hỏi so sánh
