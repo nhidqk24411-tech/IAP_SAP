@@ -1,143 +1,47 @@
-# data_processor.py - Xử lý dữ liệu từ work log và SAP
-# CHỈ GIỮ LẠI 8 CHỈ SỐ THEO BỘ TIÊU CHÍ
-# ĐÃ BỔ SUNG: chi tiết đơn hàng, gian lận, lợi nhuận cho phân tích cá nhân hóa
+# data_processor.py - Xử lý dữ liệu cho quản lý (dùng 8 chỉ số chuẩn + monthly aggregates)
+# Tổng hợp nhiều nhân viên, tính toán đúng 8 chỉ số hiệu suất, cung cấp dữ liệu tháng
 
 import pandas as pd
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Optional, Union, Any
+from typing import Dict, List, Optional, Any
 import traceback
+
+from Chatbot.config import Config
 
 
 class DataProcessor:
-    """Xử lý dữ liệu – tính 8 chỉ số và cung cấp chi tiết giao dịch cho AI."""
+    """Xử lý dữ liệu cho quản lý – tổng hợp nhiều nhân viên với 8 chỉ số."""
 
-    def __init__(self, employee_name: str):
+    def __init__(self, employee_name: str = None):
         self.employee_name = employee_name
-        # Dữ liệu tháng hiện tại (DataFrame)
-        self.reality_df: pd.DataFrame = pd.DataFrame()
-        self.kpi_df: pd.DataFrame = pd.DataFrame()
-        self.browser_df: pd.DataFrame = pd.DataFrame()
-        self.fraud_df: pd.DataFrame = pd.DataFrame()
-        # Dữ liệu cả năm (DataFrame gộp)
-        self.reality_year_df: pd.DataFrame = pd.DataFrame()
-        self.kpi_year_df: pd.DataFrame = pd.DataFrame()
-        self.browser_year_df: pd.DataFrame = pd.DataFrame()
-        self.fraud_year_df: pd.DataFrame = pd.DataFrame()
+        self.base_path = Path(Config.BASE_DATA_PATH)
+        # Dữ liệu tháng hiện tại / kỳ hiện tại (cho một nhân viên)
+        self.reality_df = pd.DataFrame()
+        self.kpi_df = pd.DataFrame()
+        self.browser_df = pd.DataFrame()
+        self.fraud_df = pd.DataFrame()
+        # Dữ liệu năm (cho một nhân viên)
+        self.reality_year_df = pd.DataFrame()
+        self.kpi_year_df = pd.DataFrame()
+        self.browser_year_df = pd.DataFrame()
+        self.fraud_year_df = pd.DataFrame()
         # Metrics
         self.metrics = None
         self.monthly_metrics = {}
         self.yearly_metrics = {}
-        print(f"🚀 Khởi tạo DataProcessor cho: {employee_name}")
+        # Dữ liệu tổng hợp theo tháng cho manager
+        self.monthly_aggregates = {}  # key: year, value: dict với monthly lists
+        print(f"🚀 Khởi tạo DataProcessor cho: {employee_name or 'TẤT CẢ NHÂN VIÊN'}")
 
     # ------------------------------------------------------------------
-    # 1. TẢI DỮ LIỆU (GIỮ NGUYÊN CẤU TRÚC)
-    # ------------------------------------------------------------------
-    def load_all_data(self) -> bool:
-        """Tải dữ liệu tháng hiện tại và cả năm, thiết lập DataFrames chi tiết."""
-        try:
-            from config import Config
-            self._load_year_data()
-            paths = Config.get_employee_data_path(self.employee_name)
-            self._load_work_log_current(paths['work_log'])
-            self._load_sap_data_current(paths['sap_data'])
-            self.calculate_metrics()
-            self._calculate_period_metrics()
-            return True
-        except Exception as e:
-            print(f"❌ Lỗi tải dữ liệu: {e}")
-            traceback.print_exc()
-            return False
-
-    def _load_year_data(self):
-        """Gộp tất cả các tháng trong năm, lưu vào DataFrame chung."""
-        from config import Config
-        year = datetime.now().year
-        all_reality = []
-        all_kpi = []
-        all_browser = []
-        all_fraud = []
-        print(f"📅 Đang tải dữ liệu cả năm {year}...")
-        for month in range(1, 13):
-            month_str = f"{year}_{month:02d}"
-            base = Path(Config.BASE_DATA_PATH) / self.employee_name / month_str
-            if not base.exists():
-                continue
-
-            # Work log
-            wl_path = base / f"work_logs_{self.employee_name}_{month_str}.xlsx"
-            if wl_path.exists():
-                try:
-                    excel = pd.ExcelFile(wl_path)
-                    for sheet in excel.sheet_names:
-                        df = pd.read_excel(wl_path, sheet_name=sheet)
-                        df['Month'] = month
-                        if sheet == 'Browser_Sessions':
-                            all_browser.append(df)
-                        elif sheet == 'Fraud_Events':
-                            all_fraud.append(df)
-                except Exception as e:
-                    print(f"⚠️ Lỗi work log tháng {month}: {e}")
-
-            # SAP data
-            sap_path = base / "sap_data.xlsx"
-            if sap_path.exists():
-                try:
-                    excel = pd.ExcelFile(sap_path)
-                    for sheet in excel.sheet_names:
-                        df = pd.read_excel(sap_path, sheet_name=sheet)
-                        df['Month'] = month
-                        if sheet == 'Reality':
-                            all_reality.append(df)
-                        elif sheet == 'KPI':
-                            all_kpi.append(df)
-                except Exception as e:
-                    print(f"⚠️ Lỗi SAP tháng {month}: {e}")
-
-        # Gộp DataFrame
-        self.reality_year_df = pd.concat(all_reality, ignore_index=True) if all_reality else pd.DataFrame()
-        self.kpi_year_df = pd.concat(all_kpi, ignore_index=True) if all_kpi else pd.DataFrame()
-        self.browser_year_df = pd.concat(all_browser, ignore_index=True) if all_browser else pd.DataFrame()
-        self.fraud_year_df = pd.concat(all_fraud, ignore_index=True) if all_fraud else pd.DataFrame()
-
-    def _load_work_log_current(self, path):
-        """Chỉ giữ Browser_Sessions và Fraud_Events cho tháng hiện tại."""
-        path = Path(path)
-        self.browser_df = pd.DataFrame()
-        self.fraud_df = pd.DataFrame()
-        if not path.exists():
-            return
-        excel = pd.ExcelFile(path)
-        for sheet in excel.sheet_names:
-            df = pd.read_excel(path, sheet_name=sheet)
-            if sheet == 'Browser_Sessions':
-                self.browser_df = df
-            elif sheet == 'Fraud_Events':
-                self.fraud_df = df
-
-    def _load_sap_data_current(self, path):
-        """Chỉ giữ Reality và KPI cho tháng hiện tại."""
-        path = Path(path)
-        self.reality_df = pd.DataFrame()
-        self.kpi_df = pd.DataFrame()
-        if not path.exists():
-            return
-        excel = pd.ExcelFile(path)
-        for sheet in excel.sheet_names:
-            df = pd.read_excel(path, sheet_name=sheet)
-            if sheet == 'Reality':
-                self.reality_df = df
-            elif sheet == 'KPI':
-                self.kpi_df = df
-
-    # ------------------------------------------------------------------
-    # 2. HÀM TÍNH TOÁN 8 CHỈ SỐ (DÙNG CHUNG CHO MỌI KỲ)
+    # 1. TÍNH TOÁN 8 CHỈ SỐ (GIỐNG FILE NHÂN VIÊN)
     # ------------------------------------------------------------------
     def _compute_8_metrics(self,
-                          reality_df: pd.DataFrame,
-                          kpi_df: pd.DataFrame,
-                          browser_df: pd.DataFrame,
-                          fraud_df: pd.DataFrame) -> Dict[str, float]:
+                           reality_df: pd.DataFrame,
+                           kpi_df: pd.DataFrame,
+                           browser_df: pd.DataFrame,
+                           fraud_df: pd.DataFrame) -> Dict[str, float]:
         """
         Đầu vào: DataFrame của các sheet tương ứng.
         Đầu ra: dict chứa 8 chỉ số (đã làm tròn) + thông tin phụ.
@@ -154,10 +58,12 @@ class DataProcessor:
         time_cols = sorted([c for c in cols if c.startswith('Time')])
         start_created = created_cols[0] if len(created_cols) > 0 else None
         start_time = time_cols[0] if len(time_cols) > 0 else None
-        end_created = created_cols[2] if len(created_cols) > 2 else None
-        end_time = time_cols[2] if len(time_cols) > 2 else None
+        end_created = created_cols[1] if len(created_cols) > 1 else None
+        end_time = time_cols[1] if len(time_cols) > 1 else None
         net_value_col = 'Net Value' if 'Net Value' in cols else None
         custrefdat_col = 'CustRefDat' if 'CustRefDat' in cols else None
+        os_col = 'OS' if 'OS' in cols else None
+        ds_col = 'DS' if 'DS' in cols else None
 
         # --------------------------------------------------------------
         # CHỈ SỐ 2 + 6: Tổng số đơn & đơn hoàn thành
@@ -166,43 +72,40 @@ class DataProcessor:
             total_orders = reality_df[sales_doc_col].nunique()
             metrics['total_orders'] = total_orders
 
-            # Đơn hoàn thành: tất cả các dòng của đơn đều KHÔNG có ô trống
-            completed_set = set()
-            for doc in reality_df[sales_doc_col].unique():
-                doc_rows = reality_df[reality_df[sales_doc_col] == doc]
-                all_complete = True
-                for _, row in doc_rows.iterrows():
-                    for col in cols:
-                        val = row.get(col)
-                        if pd.isna(val) or (isinstance(val, str) and val.strip() == ''):
-                            all_complete = False
-                            break
-                    if not all_complete:
-                        break
-                if all_complete:
-                    completed_set.add(doc)
-            completed_orders = len(completed_set)
+            if os_col is not None and ds_col is not None:
+                mask = (reality_df[os_col] == 'C') & (reality_df[ds_col] == 'C')
+                completed_docs = reality_df.loc[mask, sales_doc_col].unique()
+                completed_orders = len(completed_docs)
+            else:
+                completed_orders = 0
             metrics['completed_orders'] = completed_orders
             metrics['order_completion_rate'] = round(
                 (completed_orders / total_orders * 100) if total_orders > 0 else 0, 2
             )
 
         # --------------------------------------------------------------
-        # CHỈ SỐ 3: Lợi nhuận ròng bình quân / đơn
+        # CHỈ SỐ 3: Lợi nhuận ròng bình quân / đơn (chỉ trên đơn hoàn thành)
         # --------------------------------------------------------------
-        if sales_doc_col and net_value_col and metrics['completed_orders'] > 0:
-            net_per_order = reality_df.groupby(sales_doc_col)[net_value_col].first()
+        if (sales_doc_col and net_value_col and os_col and ds_col and
+                metrics['completed_orders'] > 0):
+            completed_rows = reality_df[(reality_df[os_col] == 'C') & (reality_df[ds_col] == 'C')]
+            net_per_order = completed_rows.groupby(sales_doc_col)[net_value_col].first()
             total_net = net_per_order.sum()
             metrics['avg_net_profit_per_order'] = round(total_net / metrics['completed_orders'], 2)
         else:
             metrics['avg_net_profit_per_order'] = 0
 
         # --------------------------------------------------------------
-        # CHỈ SỐ 4: Tỷ lệ sửa đổi trung bình / đơn
+        # CHỈ SỐ 4: Tỷ lệ sửa đổi trung bình / đơn (trên đơn hoàn thành)
         # --------------------------------------------------------------
         if sales_doc_col and metrics['completed_orders'] > 0:
             mod_counts = reality_df.groupby(sales_doc_col).size()
-            total_mods = (mod_counts - 1).sum()
+            completed_docs_set = set(
+                reality_df.loc[(reality_df[os_col] == 'C') & (reality_df[ds_col] == 'C'), sales_doc_col])
+            total_mods = 0
+            for doc, count in mod_counts.items():
+                if doc in completed_docs_set:
+                    total_mods += (count - 1)
             metrics['avg_modification_rate'] = round(total_mods / metrics['completed_orders'], 2)
         else:
             metrics['avg_modification_rate'] = 0
@@ -212,19 +115,23 @@ class DataProcessor:
         # --------------------------------------------------------------
         if sales_doc_col and start_created and start_time and end_created and end_time:
             try:
-                reality_df['_start'] = pd.to_datetime(
-                    reality_df[start_created].astype(str) + ' ' + reality_df[start_time].astype(str),
+                temp_df = reality_df.copy()
+                temp_df['_start'] = pd.to_datetime(
+                    temp_df[start_created].astype(str) + ' ' + temp_df[start_time].astype(str),
+                    format='%Y-%m-%d %H:%M:%S',
                     errors='coerce'
                 )
-                reality_df['_end'] = pd.to_datetime(
-                    reality_df[end_created].astype(str) + ' ' + reality_df[end_time].astype(str),
+                temp_df['_end'] = pd.to_datetime(
+                    temp_df[end_created].astype(str) + ' ' + temp_df[end_time].astype(str),
+                    format='%Y-%m-%d %H:%M:%S',
                     errors='coerce'
                 )
-                start_min = reality_df.groupby(sales_doc_col)['_start'].min()
-                end_max = reality_df.groupby(sales_doc_col)['_end'].max()
+                start_min = temp_df.groupby(sales_doc_col)['_start'].min()
+                end_max = temp_df.groupby(sales_doc_col)['_end'].max()
                 diff_hours = (end_max - start_min).dt.total_seconds() / 3600
                 metrics['total_order_processing_hours'] = diff_hours.sum()
-            except Exception:
+            except Exception as e:
+                print(f"⚠️ Lỗi tính thời gian xử lý: {e}")
                 metrics['total_order_processing_hours'] = 0
         else:
             metrics['total_order_processing_hours'] = 0
@@ -272,17 +179,12 @@ class DataProcessor:
         avg_work_time = metrics['total_session_hours'] / metrics['session_days'] if metrics['session_days'] > 0 else 0
         metrics['avg_working_time_hours'] = round(avg_work_time, 2)
 
-        # 2. Tỷ lệ hoàn thành đơn hàng (đã tính)
-
-        # 3. Lợi nhuận ròng bình quân (đã tính)
-
-        # 4. Tỷ lệ sửa đổi trung bình (đã tính)
-
         # 5. Tần suất vi phạm trên một đơn vị thời gian
-        viol_freq = metrics['fraud_events_count'] / metrics['total_session_hours'] if metrics['total_session_hours'] > 0 else 0
+        viol_freq = metrics['fraud_events_count'] / metrics['total_session_hours'] if metrics[
+                                                                                          'total_session_hours'] > 0 else 0
         metrics['violation_frequency_per_hour'] = round(viol_freq, 4)
 
-        # 6. Tỷ lệ hoàn thành KPI (lấy từ sheet KPI, KHÔNG mặc định, đơn vị %)
+        # 6. Tỷ lệ hoàn thành KPI (lấy từ sheet KPI)
         kpi_target = self._get_kpi_value(kpi_df)
         if kpi_target is not None and kpi_target > 0:
             metrics['kpi_completion_rate'] = round((metrics['completed_orders'] / kpi_target) * 100, 2)
@@ -290,24 +192,23 @@ class DataProcessor:
             metrics['kpi_completion_rate'] = 0.0
 
         # 7. Thời gian làm việc hiệu quả trên hệ thống
-        eff_ratio = metrics['total_order_processing_hours'] / metrics['total_session_hours'] if metrics['total_session_hours'] > 0 else 0
+        eff_ratio = metrics['total_order_processing_hours'] / metrics['total_session_hours'] if metrics[
+                                                                                                    'total_session_hours'] > 0 else 0
         metrics['effective_work_time_ratio'] = round(eff_ratio, 4)
 
         # 8. Thời gian chu kỳ đơn hàng
-        cycle_time = metrics['total_cycle_hours'] / metrics['completed_orders'] if metrics['completed_orders'] > 0 else 0
+        cycle_time = metrics['total_cycle_hours'] / metrics['completed_orders'] if metrics[
+                                                                                       'completed_orders'] > 0 else 0
         metrics['order_cycle_time_hours'] = round(cycle_time, 2)
 
         return metrics
 
     def _get_kpi_value(self, kpi_df: pd.DataFrame) -> Optional[float]:
         """Đọc giá trị KPI_NUM từ sheet KPI, trả về None nếu không có."""
-        if kpi_df.empty:
-            return None
-        if 'KPI_NUM' not in kpi_df.columns:
+        if kpi_df.empty or 'KPI_NUM' not in kpi_df.columns:
             return None
         try:
-            val = kpi_df.iloc[0]['KPI_NUM']
-            return float(val)
+            return float(kpi_df.iloc[0]['KPI_NUM'])
         except:
             return None
 
@@ -332,241 +233,422 @@ class DataProcessor:
         }
 
     # ------------------------------------------------------------------
-    # 3. TÍNH CHO THÁNG HIỆN TẠI, TỪNG THÁNG, CẢ NĂM
+    # 2. TẢI DỮ LIỆU CHO MỘT NHÂN VIÊN (GIỮ NGUYÊN)
     # ------------------------------------------------------------------
+    def load_all_data(self) -> bool:
+        """Tải toàn bộ dữ liệu của nhân viên (tất cả các năm)."""
+        try:
+            if not self.base_path.exists():
+                return False
+            self.reality_df, self.kpi_df, self.browser_df, self.fraud_df = pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+            for folder in sorted(self.base_path.iterdir()):
+                if not folder.is_dir():
+                    continue
+                try:
+                    year, month = map(int, folder.name.split('_'))
+                except:
+                    continue
+                self._load_month_data(folder, year, month)
+            self.calculate_metrics()
+            return True
+        except Exception as e:
+            print(f"❌ load_all_data error: {e}")
+            traceback.print_exc()
+            return False
+
+    def _load_month_data(self, folder: Path, year: int, month: int):
+        """Đọc dữ liệu của một tháng và gộp vào dataframe chính."""
+        sap_file = folder / "sap_data.xlsx"
+        if sap_file.exists():
+            try:
+                df_reality = pd.read_excel(sap_file, sheet_name='Reality')
+                df_reality['Year'] = year
+                df_reality['Month'] = month
+                self.reality_df = pd.concat([self.reality_df, df_reality], ignore_index=True)
+
+                try:
+                    df_kpi = pd.read_excel(sap_file, sheet_name='KPI')
+                    df_kpi['Year'] = year
+                    df_kpi['Month'] = month
+                    self.kpi_df = pd.concat([self.kpi_df, df_kpi], ignore_index=True)
+                except:
+                    pass
+            except Exception as e:
+                print(f"⚠️ Lỗi đọc SAP {folder.name}: {e}")
+
+        wl_file = folder / f"work_logs_{self.employee_name}_{folder.name}.xlsx"
+        if wl_file.exists():
+            try:
+                excel = pd.ExcelFile(wl_file)
+                for sheet in excel.sheet_names:
+                    norm = sheet.lower().replace(' ', '_')
+                    df = pd.read_excel(wl_file, sheet_name=sheet)
+                    df['Year'] = year
+                    df['Month'] = month
+                    if 'fraud_events' in norm:
+                        self.fraud_df = pd.concat([self.fraud_df, df], ignore_index=True)
+                    elif 'browser_sessions' in norm or 'session' in norm:
+                        self.browser_df = pd.concat([self.browser_df, df], ignore_index=True)
+            except Exception as e:
+                print(f"⚠️ Lỗi đọc work log {folder.name}: {e}")
+
     def calculate_metrics(self):
-        """Tính metrics cho tháng hiện tại."""
+        """Tính metrics từ dữ liệu hiện tại."""
         self.metrics = self._compute_8_metrics(
-            self.reality_df,
-            self.kpi_df,
-            self.browser_df,
-            self.fraud_df
+            self.reality_df, self.kpi_df, self.browser_df, self.fraud_df
         )
 
-    def _calculate_period_metrics(self):
-        """Tính metrics cho từng tháng 1-12 và cả năm dùng year DataFrames."""
-        if self.reality_year_df.empty:
-            return
+    def load_period_data(self, year=None, month=None):
+        """Tải dữ liệu cho một nhân viên trong khoảng thời gian."""
+        try:
+            self.reality_df = pd.DataFrame()
+            self.kpi_df = pd.DataFrame()
+            self.browser_df = pd.DataFrame()
+            self.fraud_df = pd.DataFrame()
 
-        # --- Từng tháng ---
-        for month in range(1, 13):
-            reality_m = self.reality_year_df[self.reality_year_df['Month'] == month] if 'Month' in self.reality_year_df.columns else pd.DataFrame()
-            kpi_m = self.kpi_year_df[self.kpi_year_df['Month'] == month] if 'Month' in self.kpi_year_df.columns else pd.DataFrame()
-            browser_m = self.browser_year_df[self.browser_year_df['Month'] == month] if 'Month' in self.browser_year_df.columns else pd.DataFrame()
-            fraud_m = self.fraud_year_df[self.fraud_year_df['Month'] == month] if 'Month' in self.fraud_year_df.columns else pd.DataFrame()
+            if year is None:
+                current = datetime.now().year
+                years = list(range(current - 3, current + 1))
+            else:
+                years = [int(year)]
 
-            if reality_m.empty:
-                continue
-            self.monthly_metrics[month] = self._compute_8_metrics(reality_m, kpi_m, browser_m, fraud_m)
+            for y in years:
+                year_path = self.base_path / self.employee_name
+                if not year_path.exists():
+                    continue
+                for m in range(1, 13):
+                    if month is not None and m != int(month):
+                        continue
+                    month_folder = year_path / f"{y}_{m:02d}"
+                    if month_folder.exists():
+                        self._load_month_data(month_folder, y, m)
 
-        # --- Cả năm ---
-        if not self.reality_year_df.empty:
-            self.yearly_metrics = self._compute_8_metrics(
-                self.reality_year_df,
-                self.kpi_year_df,
-                self.browser_year_df,
-                self.fraud_year_df
-            )
+            self.calculate_metrics()
+            return not self.reality_df.empty
+        except Exception as e:
+            print(f"❌ load_period_data error: {e}")
+            traceback.print_exc()
+            return False
 
     # ------------------------------------------------------------------
-    # 4. PHƯƠNG THỨC LẤY CHI TIẾT CHO AI
+    # 3. LẤY METRICS CHO MỘT NHÂN VIÊN (KÈM KPI TARGET VÀ FRAUD BREAKDOWN)
     # ------------------------------------------------------------------
-    def get_incomplete_orders(self, month: Optional[int] = None) -> List[Dict[str, Any]]:
+    def get_employee_performance_metrics(self, employee_id, year=None, month=None):
+        """Lấy metrics của một nhân viên cụ thể, kèm KPI target và fraud breakdown.
+        - Nếu month=None: trả về metrics cả năm, kpi_target là tổng các KPI_NUM của tất cả các tháng.
+        - Nếu month xác định: trả về metrics tháng đó, kpi_target là KPI_NUM của tháng đó.
         """
-        Trả về danh sách các đơn hàng chưa hoàn thành (thiếu Delivery hoặc Bill).
-        - month = None: lấy tháng hiện tại
-        - month = 1..12: lấy tháng cụ thể (dùng year_data)
+        try:
+            emp_proc = DataProcessor(employee_id)
+            if emp_proc.load_period_data(year, month):
+                metrics = emp_proc.metrics.copy() if emp_proc.metrics else {}
+
+                # Tính KPI target phù hợp
+                if month is None:
+                    # Cả năm: tổng KPI_NUM của tất cả các tháng
+                    if not emp_proc.kpi_df.empty and 'KPI_NUM' in emp_proc.kpi_df.columns:
+                        kpi_target = emp_proc.kpi_df['KPI_NUM'].sum()
+                    else:
+                        kpi_target = 0.0
+                else:
+                    # Tháng cụ thể: lấy dòng đầu (vì chỉ có một dòng cho tháng đó)
+                    kpi_target = emp_proc._get_kpi_value(emp_proc.kpi_df) or 0.0
+
+                metrics['kpi_target'] = kpi_target
+
+                # Fraud breakdown
+                fraud_df = emp_proc.fraud_df
+                critical = 0
+                warning = 0
+                if not fraud_df.empty and 'Severity' in fraud_df.columns:
+                    critical = len(fraud_df[fraud_df['Severity'] == 'CRITICAL'])
+                    warning = len(fraud_df[fraud_df['Severity'] == 'WARNING'])
+                metrics['fraud_critical'] = critical
+                metrics['fraud_warning'] = warning
+
+                return metrics
+            return None
+        except Exception as e:
+            print(f"❌ get_employee_performance_metrics error: {e}")
+            return None
+
+    def get_employee_detailed_performance(self, employee_id, year=None, month=None):
+        """Lấy thông tin chi tiết của một nhân viên."""
+        try:
+            emp_proc = DataProcessor(employee_id)
+            if not emp_proc.load_period_data(year, month):
+                return None
+            return {
+                'employee_id': employee_id,
+                'metrics': emp_proc.metrics,
+                'summary': emp_proc.get_summary_data()
+            }
+        except Exception as e:
+            print(f"❌ detailed performance error: {e}")
+            return None
+
+    # ------------------------------------------------------------------
+    # 4. TỔNG HỢP NHIỀU NHÂN VIÊN (8 CHỈ SỐ TỔNG HỢP + MONTHLY AGGREGATES)
+    # ------------------------------------------------------------------
+    def load_aggregate_data(self, year=None, month=None):
         """
-        if month is None:
-            df = self.reality_df.copy()
-        else:
-            df = self.reality_year_df[self.reality_year_df['Month'] == month].copy()
-            if df.empty:
+        Tổng hợp dữ liệu từ tất cả nhân viên.
+        Trả về dict chứa 8 chỉ số tổng hợp, monthly_data (orders, completed, profit, fraud, hours,
+        fraud_critical, fraud_warning) và fraud breakdown.
+        """
+        try:
+            employees = self.get_all_employees()
+            if not employees:
+                return {}
+
+            # Khởi tạo các biến tổng
+            total_orders = 0
+            total_completed = 0
+            total_net_profit = 0.0
+            total_modifications = 0
+            total_processing_hours = 0.0
+            total_cycle_hours = 0.0
+            total_session_hours = 0.0
+            total_session_days = 0
+            total_fraud = 0
+            total_fraud_critical = 0
+            total_fraud_warning = 0
+            total_kpi_target = 0.0
+            employees_with_data = 0
+
+            # Monthly aggregates
+            months_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                            'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+            monthly_orders = [0] * 12
+            monthly_completed = [0] * 12
+            monthly_profit = [0] * 12
+            monthly_fraud = [0] * 12
+            monthly_fraud_critical = [0] * 12
+            monthly_fraud_warning = [0] * 12
+            monthly_hours = [0] * 12
+
+            if year is None:
+                year = datetime.now().year
+
+            for emp in employees:
+                if not emp['has_data']:
+                    continue
+
+                # Metrics cả năm
+                metrics = self.get_employee_performance_metrics(emp['name'], year=year, month=None)
+                if not metrics:
+                    continue
+
+                employees_with_data += 1
+
+                # Cộng dồn các chỉ số tổng
+                total_orders += metrics.get('total_orders', 0)
+                total_completed += metrics.get('completed_orders', 0)
+                total_net_profit += metrics.get('avg_net_profit_per_order', 0) * metrics.get('completed_orders', 0)
+                total_modifications += metrics.get('avg_modification_rate', 0) * metrics.get('completed_orders', 0)
+                total_processing_hours += metrics.get('total_order_processing_hours', 0)
+                total_cycle_hours += metrics.get('total_cycle_hours', 0)
+                total_session_hours += metrics.get('total_session_hours', 0)
+                total_session_days += metrics.get('session_days', 1)
+                total_fraud += metrics.get('fraud_events_count', 0)
+                total_fraud_critical += metrics.get('fraud_critical', 0)
+                total_fraud_warning += metrics.get('fraud_warning', 0)
+                total_kpi_target += metrics.get('kpi_target', 0)
+
+                # Dữ liệu theo tháng
+                for m in range(1, 13):
+                    m_metrics = self.get_employee_performance_metrics(emp['name'], year=year, month=m)
+                    if m_metrics:
+                        monthly_orders[m - 1] += m_metrics.get('total_orders', 0)
+                        monthly_completed[m - 1] += m_metrics.get('completed_orders', 0)
+                        monthly_profit[m - 1] += m_metrics.get('avg_net_profit_per_order', 0) * m_metrics.get(
+                            'completed_orders', 0)
+                        monthly_fraud[m - 1] += m_metrics.get('fraud_events_count', 0)
+                        monthly_fraud_critical[m - 1] += m_metrics.get('fraud_critical', 0)
+                        monthly_fraud_warning[m - 1] += m_metrics.get('fraud_warning', 0)
+                        monthly_hours[m - 1] += m_metrics.get('total_session_hours', 0)
+
+            if employees_with_data == 0:
+                return {}
+
+            # Tính các chỉ số tổng hợp
+            agg = self._empty_metrics()
+            agg['total_employees'] = len(employees)
+            agg['employees_with_data'] = employees_with_data
+            agg['total_orders'] = total_orders
+            agg['completed_orders'] = total_completed
+            agg['fraud_events_count'] = total_fraud
+            agg['fraud_critical'] = total_fraud_critical
+            agg['fraud_warning'] = total_fraud_warning
+            agg['total_order_processing_hours'] = round(total_processing_hours, 2)
+            agg['total_cycle_hours'] = round(total_cycle_hours, 2)
+            agg['total_session_hours'] = round(total_session_hours, 2)
+            agg['session_days'] = total_session_days
+
+            # Tỷ lệ hoàn thành đơn hàng
+            if total_orders > 0:
+                agg['order_completion_rate'] = round((total_completed / total_orders) * 100, 2)
+
+            # Lợi nhuận ròng trung bình trên đơn
+            if total_completed > 0:
+                agg['avg_net_profit_per_order'] = round(total_net_profit / total_completed, 2)
+
+            # Tỷ lệ sửa đổi trung bình
+            if total_completed > 0:
+                agg['avg_modification_rate'] = round(total_modifications / total_completed, 2)
+
+            # Thời gian làm việc trung bình trên hệ thống
+            if total_session_days > 0:
+                agg['avg_working_time_hours'] = round(total_session_hours / total_session_days, 2)
+
+            # Tần suất vi phạm
+            if total_session_hours > 0:
+                agg['violation_frequency_per_hour'] = round(total_fraud / total_session_hours, 4)
+
+            # Tỷ lệ hoàn thành KPI tổng thể
+            if total_kpi_target > 0:
+                agg['kpi_completion_rate'] = round((total_completed / total_kpi_target) * 100, 2)
+
+            # Tỷ lệ thời gian làm việc hiệu quả
+            if total_session_hours > 0:
+                agg['effective_work_time_ratio'] = round(total_processing_hours / total_session_hours, 4)
+
+            # Thời gian chu kỳ đơn hàng trung bình
+            if total_completed > 0:
+                agg['order_cycle_time_hours'] = round(total_cycle_hours / total_completed, 2)
+
+            # Các chỉ số bổ sung cho dashboard
+            agg['total_profit'] = total_net_profit
+            agg['avg_profit_per_order'] = agg['avg_net_profit_per_order']  # alias
+            agg['orders_per_hour'] = total_completed / total_session_hours if total_session_hours > 0 else 0
+            agg['total_kpi_target'] = total_kpi_target  # để dùng cho mô tả KPI
+
+            agg['monthly_data'] = {
+                'months': months_names,
+                'orders': monthly_orders,
+                'completed': monthly_completed,
+                'profit': monthly_profit,
+                'fraud': monthly_fraud,
+                'fraud_critical': monthly_fraud_critical,
+                'fraud_warning': monthly_fraud_warning,
+                'hours': monthly_hours
+            }
+
+            return agg
+
+        except Exception as e:
+            print(f"❌ load_aggregate_data error: {e}")
+            traceback.print_exc()
+            return {}
+
+    # ------------------------------------------------------------------
+    # 5. CÁC HÀM TIỆN ÍCH (cho chatbot, v.v.)
+    # ------------------------------------------------------------------
+    def get_all_employees(self):
+        """Lấy danh sách tất cả nhân viên từ thư mục dữ liệu."""
+        try:
+            if not self.base_path.exists():
+                return []
+            employees = []
+            for d in self.base_path.iterdir():
+                if d.is_dir() and not d.name.startswith('.'):
+                    employees.append({
+                        'name': d.name,
+                        'has_data': self.check_employee_has_data(d.name),
+                        'path': str(d)
+                    })
+            return employees
+        except:
+            return []
+
+    def check_employee_has_data(self, employee_name):
+        """Kiểm tra nhân viên có thư mục dữ liệu tháng nào không."""
+        path = self.base_path / employee_name
+        if not path.exists():
+            return False
+        return any(d.is_dir() and '_' in d.name for d in path.iterdir())
+
+    def get_employee_contact_info(self):
+        """Đọc file employee_ids.xlsx để lấy thông tin liên hệ nhân viên."""
+        try:
+            root_path = Path(__file__).resolve().parent.parent
+            excel_path = root_path / "employee_ids.xlsx"
+            if not excel_path.exists():
                 return []
 
-        if 'Sales Doc.' not in df.columns:
+            df = pd.read_excel(excel_path)
+            # Chuẩn hóa tên cột
+            df.columns = [str(col).strip().lower() for col in df.columns]
+
+            # Tìm cột ID
+            id_col = None
+            for col in df.columns:
+                if col == 'id' or 'employee' in col or 'mã' in col:
+                    id_col = col
+                    break
+            if id_col is None:
+                return []
+
+            employees = []
+            for _, row in df.iterrows():
+                emp_id = str(row[id_col]).strip().upper() if not pd.isna(row[id_col]) else ""
+                if not emp_id:
+                    continue
+                emp = {
+                    'id': emp_id,
+                    'name': str(row.get('full_name', '')) if 'full_name' in df.columns else '',
+                    'email': str(row.get('email', '')) if 'email' in df.columns else '',
+                    'sap': str(row.get('sap', '')) if 'sap' in df.columns else '',
+                    'client': str(row.get('client', '')) if 'client' in df.columns else ''
+                }
+                employees.append(emp)
+            return employees
+        except Exception as e:
+            print(f"⚠️ Error reading employee_ids.xlsx: {e}")
             return []
-
-        incomplete = []
-        for doc in df['Sales Doc.'].unique():
-            order_rows = df[df['Sales Doc.'] == doc]
-            # Kiểm tra Delivery
-            missing_delivery = False
-            if 'Delivery' in order_rows.columns:
-                deliveries = order_rows['Delivery'].dropna()
-                missing_delivery = deliveries.empty or deliveries.astype(str).str.strip().eq('').all()
-            # Kiểm tra Bill. Doc.
-            missing_bill = False
-            if 'Bill. Doc.' in order_rows.columns:
-                bills = order_rows['Bill. Doc.'].dropna()
-                missing_bill = bills.empty or bills.astype(str).str.strip().eq('').all()
-            # Nếu thiếu ít nhất một trong hai
-            if missing_delivery or missing_bill:
-                # Lấy ngày tạo đầu tiên để tham khảo
-                created_on = None
-                if 'Created On' in order_rows.columns:
-                    created_cols = [c for c in order_rows.columns if c.startswith('Created On')]
-                    if created_cols:
-                        created_on = order_rows[created_cols[0]].iloc[0]
-                incomplete.append({
-                    'sales_doc': doc,
-                    'missing_delivery': missing_delivery,
-                    'missing_bill': missing_bill,
-                    'created_on': created_on,
-                    'month': month or datetime.now().month
-                })
-        return incomplete
-
-    def get_fraud_events(self, month: Optional[int] = None,
-                         severity: Optional[str] = None) -> List[Dict[str, Any]]:
-        """
-        Lấy danh sách sự kiện gian lận.
-        - month = None: tháng hiện tại
-        - month: tháng cụ thể
-        - severity: lọc theo mức độ (WARNING, CRITICAL, ...)
-        """
-        if month is None:
-            df = self.fraud_df.copy()
-        else:
-            df = self.fraud_year_df[self.fraud_year_df['Month'] == month].copy()
-
-        if df.empty:
-            return []
-
-        events = []
-        for _, row in df.iterrows():
-            event = {
-                'timestamp': row.get('Timestamp'),
-                'event_type': row.get('Event_Type'),
-                'details': row.get('Details'),
-                'severity': row.get('Severity'),
-                'is_fraud': row.get('IsFraud'),
-                'date': row.get('Date'),
-                'time': row.get('Time'),
-                'module': row.get('Module'),
-                'session_id': row.get('Session_ID')
-            }
-            if severity is None or event['severity'] == severity:
-                events.append(event)
-        return events
-
-    def get_total_net_profit(self, month: Optional[int] = None) -> float:
-        """Tổng lợi nhuận ròng (Net Value) của các đơn hàng trong tháng."""
-        if month is None:
-            df = self.reality_df
-        else:
-            df = self.reality_year_df[self.reality_year_df['Month'] == month]
-
-        if df.empty or 'Sales Doc.' not in df.columns or 'Net Value' not in df.columns:
-            return 0.0
-
-        # Lấy Net Value đầu tiên (không null) cho mỗi đơn hàng
-        net_per_order = df.groupby('Sales Doc.').apply(
-            lambda x: x['Net Value'].dropna().iloc[0] if not x['Net Value'].dropna().empty else 0
-        )
-        return float(net_per_order.sum())
-
-    def get_monthly_net_profit(self) -> Dict[int, float]:
-        """Lợi nhuận ròng theo từng tháng (1-12) từ year_data."""
-        monthly = {}
-        for month in range(1, 13):
-            profit = self.get_total_net_profit(month)
-            if profit > 0:
-                monthly[month] = profit
-        return monthly
-
-    # ------------------------------------------------------------------
-    # 5. CÁC PHƯƠNG THỨC LẤY DỮ LIỆU (GIỮ NGUYÊN)
-    # ------------------------------------------------------------------
-    def get_monthly_metrics(self) -> Dict[int, Dict]:
-        return self.monthly_metrics
-
-    def get_yearly_metrics(self) -> Dict:
-        return self.yearly_metrics
 
     def get_summary_data(self):
-        """Tóm tắt nhanh cho tháng hiện tại (phục vụ dashboard cũ)."""
+        """Tóm tắt nhanh cho tháng hiện tại (dành cho một nhân viên)."""
         m = self.metrics if self.metrics else {}
         return {
-            'work_log': {
-                'fraud_events_count': m.get('fraud_events_count', 0),
-                'total_session_hours': m.get('total_session_hours', 0),
-                'session_days': m.get('session_days', 1),
-            },
-            'sap': {
-                'total_orders': m.get('total_orders', 0),
-                'completed_orders': m.get('completed_orders', 0),
-                'completion_rate': m.get('order_completion_rate', 0),
-                'kpi_num': self._get_kpi_value(self.kpi_df) if not self.kpi_df.empty else None,
-            },
+            'employee_name': self.employee_name,
             'metrics': m
         }
 
     def get_context_data(self) -> Dict[str, Any]:
-        """Cung cấp toàn bộ dữ liệu cho AI, bao gồm chi tiết giao dịch."""
-        return {
-            'employee_name': self.employee_name,
-            'current_month_metrics': self.metrics,
-            'monthly_metrics': self.monthly_metrics,
-            'yearly_metrics': self.yearly_metrics,
-            'analysis_ready': True,
-            'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-
-            # --- CHI TIẾT CHO PHÂN TÍCH CÁ NHÂN HÓA ---
-            'incomplete_orders_current': self.get_incomplete_orders(),
-            'fraud_events_current': self.get_fraud_events(),
-            'net_profit_current': self.get_total_net_profit(),
-            'net_profit_by_month': self.get_monthly_net_profit(),
-
-            # Giữ lại raw data nếu AI cần truy vấn sâu hơn
-            'reality_current': self.reality_df.to_dict(orient='records')[:100],
-            'fraud_current': self.fraud_df.to_dict(orient='records')[:50],
-            'year_data': {
-                'reality': self.reality_year_df.to_dict(orient='records')[:500],
-                'fraud': self.fraud_year_df.to_dict(orient='records')[:200]
-            }
-        }
+        """Cung cấp dữ liệu cho AI (dành cho một nhân viên)."""
+        return {'metrics': self.metrics}
 
     def get_all_data(self):
+        """Trả về toàn bộ DataFrame (dành cho một nhân viên)."""
         return {
-            'work_log': {
-                'Browser_Sessions': self.browser_df,
-                'Fraud_Events': self.fraud_df
-            },
-            'sap_data': {
-                'Reality': self.reality_df,
-                'KPI': self.kpi_df
-            },
-            'metrics': self.metrics,
-            'year_data': {
-                'reality': self.reality_year_df,
-                'kpi': self.kpi_year_df,
-                'browser': self.browser_year_df,
-                'fraud': self.fraud_year_df
-            },
-            'monthly_metrics': self.monthly_metrics,
-            'yearly_metrics': self.yearly_metrics
+            'reality': self.reality_df,
+            'kpi': self.kpi_df,
+            'browser': self.browser_df,
+            'fraud': self.fraud_df,
+            'metrics': self.metrics
         }
 
 
+# ------------------------------------------------------------------
+# 6. HÀM MAIN TEST (dành cho quản lý)
+# ------------------------------------------------------------------
 if __name__ == "__main__":
-    # Test nhanh
-    dp = DataProcessor("EM001")
-    if dp.load_all_data():
-        print("\n" + "=" * 50)
-        print("📊 8 CHỈ SỐ - THÁNG HIỆN TẠI")
-        print("=" * 50)
-        m = dp.metrics
-        if m:
-            print(f"1. Thời gian làm việc TB         : {m['avg_working_time_hours']:>8.2f} giờ/ngày")
-            print(f"2. Tỷ lệ hoàn thành đơn         : {m['order_completion_rate']:>8.2f} %")
-            print(f"3. LN ròng TB/đơn               : {m['avg_net_profit_per_order']:>8.2f} VND")
-            print(f"4. Tỷ lệ sửa đổi TB             : {m['avg_modification_rate']:>8.2f} lần/đơn")
-            print(f"5. Tần suất vi phạm             : {m['violation_frequency_per_hour']:>8.4f} lần/giờ")
-            print(f"6. Tỷ lệ hoàn thành KPI         : {m['kpi_completion_rate']:>8.2f} %")
-            print(f"7. Thời gian LV hiệu quả        : {m['effective_work_time_ratio']:>8.4f}")
-            print(f"8. Chu kỳ đơn hàng              : {m['order_cycle_time_hours']:>8.2f} giờ")
-        print("\n📅 Số tháng có dữ liệu:", len(dp.get_monthly_metrics()))
-        y = dp.get_yearly_metrics()
-        if y:
-            print("📆 Metrics cả năm:", y.get('order_completion_rate', 'N/A'), '%')
+    print("=" * 60)
+    print("TEST DATA PROCESSOR CHO QUẢN LÝ (8 CHỈ SỐ)")
+    print("=" * 60)
+
+    manager = DataProcessor()
+    agg = manager.load_aggregate_data(year=datetime.now().year)
+    if agg and agg.get('employees_with_data', 0) > 0:
+        print(f"Số nhân viên có dữ liệu: {agg['employees_with_data']} / {agg['total_employees']}")
+        print(f"1. Thời gian làm việc TB         : {agg['avg_working_time_hours']:>8.2f} giờ/ngày")
+        print(f"2. Tỷ lệ hoàn thành đơn         : {agg['order_completion_rate']:>8.2f} %")
+        print(f"3. LN ròng TB/đơn               : {agg['avg_net_profit_per_order']:>8.2f} VND")
+        print(f"4. Tỷ lệ sửa đổi TB             : {agg['avg_modification_rate']:>8.2f} lần/đơn")
+        print(f"5. Tần suất vi phạm             : {agg['violation_frequency_per_hour']:>8.4f} lần/giờ")
+        print(f"6. Tỷ lệ hoàn thành KPI         : {agg['kpi_completion_rate']:>8.2f} %")
+        print(f"7. Thời gian LV hiệu quả        : {agg['effective_work_time_ratio']:>8.4f}")
+        print(f"8. Chu kỳ đơn hàng              : {agg['order_cycle_time_hours']:>8.2f} giờ")
+    else:
+        print("Không có dữ liệu tổng hợp.")

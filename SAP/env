@@ -1,0 +1,11 @@
+# SAP Credentials (cố định, bạn tự cung cấp)
+SAP_USER=NHIDQ-24411
+SAP_PASSWORD=IPASAP2025
+
+# SAP Settings (có thể chỉnh sửa)
+SAP_CLIENT=312
+SAP_LANGUAGE=EN
+SAP_QUERY=learn-717
+
+# SAP Logon Path (đường dẫn mặc định)
+SAP_LOGON_PATH="C:\Program Files (x86)\SAP\FrontEnd\SapGui\saplogon.exe"
